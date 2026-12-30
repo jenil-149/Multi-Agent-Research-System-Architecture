@@ -388,8 +388,17 @@ def test_subscription_synchronization_detects_registered_subscriber(mock_redis: 
 
 
 def is_live_redis_available() -> bool:
-    """Check if the configured Redis instance responds to async PING within 1 second."""
+    """Check if a local/CI Redis daemon (or opt-in live Redis) responds to async PING."""
+    import os
+    from urllib.parse import urlparse
+
     from app.core.config import settings
+
+    parsed = urlparse(settings.REDIS_URL)
+    host = (parsed.hostname or "").lower()
+    is_local = host in {"localhost", "127.0.0.1", "::1", "redis"}
+    if not is_local and os.getenv("RUN_LIVE_REDIS_TESTS") != "1":
+        return False
 
     async def _ping() -> bool:
         client = redis_service.aioredis.from_url(

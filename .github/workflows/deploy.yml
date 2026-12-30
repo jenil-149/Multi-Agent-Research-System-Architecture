@@ -54,9 +54,14 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Run Neon Database Migrations (when NEON_DATABASE_URL secret is configured)
-        if: ${{ secrets.NEON_DATABASE_URL != '' }}
+        env:
+          NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
         run: |
-          docker run --rm \
-            -e DATABASE_URL="${{ secrets.NEON_DATABASE_URL }}" \
-            scholaris-backend:${{ github.sha }} \
-            alembic upgrade head
+          if [ -n "${NEON_DATABASE_URL}" ]; then
+            docker run --rm \
+              -e DATABASE_URL="${NEON_DATABASE_URL}" \
+              scholaris-backend:${{ github.sha }} \
+              alembic upgrade head
+          else
+            echo "NEON_DATABASE_URL secret is not set; skipping live Neon migration."
+          fi

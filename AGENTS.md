@@ -4,7 +4,18 @@
 This repository is an autonomous, human-in-the-loop multi-agent AI pipeline designed to automate deep academic literature reviews using **LangGraph**, **FastAPI**, **PostgreSQL + pgvector**, **Redis**, and **React/Next.js**.
 
 ---
-## agent cannot directly commit to github ask user to commit manually even if user promts to commit give commands to run manually
+## Agent Commit Policy
+Antigravity **may** create commits (and push branches / open PRs when requested), provided **every** rule in this file is satisfied:
+1. **Fork-only target:** Push and open PRs **only** against the `jenil-149` fork (`fork` remote / `-R jenil-149/Multi-Agent-Research-System-Architecture`), never `origin` (`saumyashah0510`).
+2. **Branch protection:** Never commit or push directly to `main`; always work on a valid `<type>/<kebab-case-name>` branch (`feature/`, `docs/`, `fix/`, `test/`, `refactor/`, `ci/`).
+3. **Gatekeepers required:** `pre-commit run --all-files` (hygiene, Ruff, Black, Bandit, Pytest) — plus frontend `npm run lint`, `tsc --noEmit`, `vitest run`, and `npm run build` when frontend files change — MUST pass before committing.
+4. **Commit hygiene:** Use Conventional Commits (`<type>(<scope>): <description>`) and verify no secrets or local environment artifacts (`.env`, `.jwt.key`, `.venv-linux`, `node_modules`) are staged.
+
+## Target Repository Rule (CRITICAL)
+- **Work ONLY in the `jenil-149` fork (`https://github.com/jenil-149/Multi-Agent-Research-System-Architecture`, Git remote `fork`).**
+- **NEVER push branches or open Pull Requests against the original upstream repository (`saumyashah0510/Multi-Agent-Research-System-Architecture`, Git remote `origin`).**
+- Always pass `-R jenil-149/Multi-Agent-Research-System-Architecture` when using `gh pr` commands, and always push to `fork` (not `origin`).
+
 ## Strict Repository Protection & Development Rules
 
 ### 1. Zero Code Without Infrastructure
@@ -34,9 +45,11 @@ Before any `git commit`, the following checks MUST pass:
 ---
 
 ### 4. Git Contribution Workflow for All Team Members
-1. Pull latest `main`: `git checkout main && git pull origin main`
-2. Create feature branch: `git checkout -b feature/<your-feature-name>`
+1. Pull latest `main` from fork: `git checkout main && git pull fork main`
+2. Create branch: `git checkout -b feature/<your-feature-name>`
 3. Run local checks: `pre-commit run --all-files`
 4. Commit: `git commit -m "feat(<scope>): description"`
-5. Push to GitHub: `git push origin feature/<your-feature-name>`
-6. Open Pull Request on GitHub targeting `main` (requires 1 review approval + passing CI status checks).
+5. Push to the `jenil-149` fork: `git push -u fork feature/<your-feature-name>`
+6. Open Pull Request on the **`jenil-149` fork only** targeting `main`:
+   `gh pr create -R jenil-149/Multi-Agent-Research-System-Architecture --base main --head <branch-name> --fill`
+   *(Never target `saumyashah0510/Multi-Agent-Research-System-Architecture`.)*
