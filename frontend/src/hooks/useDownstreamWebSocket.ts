@@ -156,28 +156,69 @@ export function getDynamicCompletedResult(index: number, data?: any): string {
   }
 }
 
+function buildInitialDownstreamStages(
+  reviewId: string | null | undefined,
+  isMock: boolean,
+  initialCompleted: boolean,
+  initialStatus?: string
+): PipelineStage[] {
+  if (initialCompleted) {
+    return DOWNSTREAM_PIPELINE_STAGES.map((s, idx) => ({
+      ...s,
+      status: "completed" as StageStatus,
+      message: null,
+      result: getDefaultCompletedResult(idx),
+    }));
+  }
+
+  const normInit = (initialStatus || "").toLowerCase();
+  if (normInit === "failed" || normInit === "error") {
+    return DOWNSTREAM_PIPELINE_STAGES.map((s) => ({ ...s }));
+  }
+
+  const idx = initialStatus ? getDownstreamStageIndex(initialStatus) : null;
+  if (idx !== null) {
+    return DOWNSTREAM_PIPELINE_STAGES.map((s, i) => ({
+      ...s,
+      status: i < idx ? "completed" : i === idx ? "running" : "pending",
+      message: i === idx ? s.supportingStatus : null,
+      result: i < idx ? getDefaultCompletedResult(i) : null,
+    }));
+  }
+
+  // Default stage 0 to running when opening a live review so the active step shows loading immediately
+  if (reviewId && !isMock) {
+    return DOWNSTREAM_PIPELINE_STAGES.map((s, i) => ({
+      ...s,
+      status: i === 0 ? "running" : "pending",
+      message: i === 0 ? s.supportingStatus : null,
+    }));
+  }
+
+  return DOWNSTREAM_PIPELINE_STAGES.map((s) => ({ ...s }));
+}
+
 export function useDownstreamWebSocket(
   reviewId: string | null | undefined,
   options: DownstreamWebSocketOptions = {}
 ): DownstreamWebSocketState {
   const { onComplete, isMock = false, initialCompleted = false, initialStatus } = options;
 
-  const [stages, setStages] = useState<PipelineStage[]>(() => {
-    if (initialCompleted) {
-      return DOWNSTREAM_PIPELINE_STAGES.map((s, idx) => ({
-        ...s,
-        status: "completed" as StageStatus,
-        message: null,
-        result: getDefaultCompletedResult(idx),
-      }));
-    }
-    return DOWNSTREAM_PIPELINE_STAGES.map((s) => ({ ...s }));
-  });
-
-  const [status, setStatus] = useState<ReviewStatus>(() =>
-    initialCompleted ? "COMPLETED" : "PENDING"
+  const [stages, setStages] = useState<PipelineStage[]>(() =>
+    buildInitialDownstreamStages(reviewId, isMock, initialCompleted, initialStatus)
   );
-  const [isRunning, setIsRunning] = useState(!initialCompleted);
+
+  const [status, setStatus] = useState<ReviewStatus>(() => {
+    if (initialCompleted) return "COMPLETED";
+    const normInit = (initialStatus || "").toLowerCase();
+    if (normInit === "failed" || normInit === "error") return "FAILED";
+    return "PENDING";
+  });
+  const [isRunning, setIsRunning] = useState(() => {
+    if (initialCompleted) return false;
+    const normInit = (initialStatus || "").toLowerCase();
+    return normInit !== "failed" && normInit !== "error";
+  });
   const [isCompleted, setIsCompleted] = useState(initialCompleted);
   const [isConnected, setIsConnected] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -188,7 +229,15 @@ export function useDownstreamWebSocket(
   const simulationIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const isManualCloseRef = useRef(false);
   const isCompletedRef = useRef(initialCompleted);
+  const hasNotifiedCompleteRef = useRef(initialCompleted);
   const onCompleteRef = useRef(onComplete);
+
+  const notifyCompleteOnce = useCallback(() => {
+    if (!hasNotifiedCompleteRef.current) {
+      hasNotifiedCompleteRef.current = true;
+      onCompleteRef.current?.();
+    }
+  }, []);
 
   useEffect(() => {
     onCompleteRef.current = onComplete;
@@ -211,7 +260,7 @@ export function useDownstreamWebSocket(
     }
   }, [initialCompleted]);
 
-  // Synchronize active downstream stage if initialStatus is supplied via REST or parent props
+  // Synchronize active downstream stage if initialStatus is supplied/updated via REST polling
   useEffect(() => {
     if (!initialStatus || isCompletedRef.current) return;
     const normInit = initialStatus.toLowerCase();
@@ -220,22 +269,58 @@ export function useDownstreamWebSocket(
       setIsRunning(false);
       return;
     }
+    if (normInit === "completed" || normInit === "synthesis_completed") {
+      setStages((prev) =>
+        prev.map((s, idx) => ({
+          ...s,
+          status: "completed",
+          message: null,
+          result: s.result || getDefaultCompletedResult(idx),
+        }))
+      );
+      setStatus("COMPLETED");
+      setIsRunning(false);
+      setIsCompleted(true);
+      isCompletedRef.current = true;
+      notifyCompleteOnce();
+      return;
+    }
     const idx = getDownstreamStageIndex(initialStatus);
     if (idx !== null) {
-      setStages((prev) =>
-        prev.map((s, i) => {
+      const downstreamEnums: ReviewStatus[] = [
+        "PDF_EXTRACTION",
+        "VECTOR_EMBEDDING",
+        "GAP_ANALYSIS",
+        "CITATION_VERIFICATION",
+        "REPORT_SYNTHESIS",
+      ];
+      setStages((prev) => {
+        const highestActiveOrDone = prev.reduce(
+          (max, s, i) => (s.status === "running" || s.status === "completed" ? i : max),
+          -1
+        );
+        // Never regress stages if WebSocket has already advanced past REST snapshot
+        if (highestActiveOrDone > idx || prev[idx]?.status === "completed") {
+          return prev;
+        }
+        return prev.map((s, i) => {
           if (s.status === "completed") return s;
           return {
             ...s,
             status: i < idx ? "completed" : i === idx ? "running" : "pending",
-            message: i === idx ? (s.message || s.supportingStatus) : s.message,
+            message: i === idx ? (s.message || s.supportingStatus) : null,
             result: i < idx ? (s.result || getDefaultCompletedResult(i)) : s.result,
           };
-        })
-      );
+        });
+      });
+      setStatus((prev) => {
+        const prevIdx = getDownstreamStageIndex(prev);
+        if (prevIdx !== null && prevIdx > idx) return prev;
+        return downstreamEnums[idx] || prev;
+      });
       setIsRunning(true);
     }
-  }, [initialStatus]);
+  }, [initialStatus, notifyCompleteOnce]);
 
   const handleIncomingPayload = useCallback((payload: WebSocketStageUpdateEvent) => {
     if (!payload) return;
@@ -265,9 +350,7 @@ export function useDownstreamWebSocket(
       setIsRunning(false);
       setIsCompleted(true);
       isCompletedRef.current = true;
-      if (onCompleteRef.current) {
-        onCompleteRef.current();
-      }
+      notifyCompleteOnce();
       return;
     }
 
@@ -367,12 +450,10 @@ export function useDownstreamWebSocket(
         setIsRunning(false);
         setStatus("COMPLETED");
         isCompletedRef.current = true;
-        if (onCompleteRef.current) {
-          onCompleteRef.current();
-        }
+        notifyCompleteOnce();
       }
     }
-  }, []);
+  }, [notifyCompleteOnce]);
 
   const simulatePipeline = useCallback(() => {
     if (simulationIntervalRef.current) {
@@ -383,6 +464,7 @@ export function useDownstreamWebSocket(
     setIsRunning(true);
     setIsCompleted(false);
     isCompletedRef.current = false;
+    hasNotifiedCompleteRef.current = false;
     setStages(DOWNSTREAM_PIPELINE_STAGES.map((s) => ({ ...s })));
 
     const steps = [
@@ -497,9 +579,8 @@ export function useDownstreamWebSocket(
             connect();
           }, delay);
         } else {
-          setIsRunning(false);
-          setStatus("FAILED");
-          setError("Lost connection to the progress stream");
+          // Keep REST polling active rather than forcing FAILED when WS drops
+          setError("Live progress stream disconnected; syncing status...");
         }
       };
     } catch (err) {
@@ -518,6 +599,7 @@ export function useDownstreamWebSocket(
     if (!reviewId || initialCompleted) return;
 
     isManualCloseRef.current = false;
+    hasNotifiedCompleteRef.current = false;
     reconnectAttemptsRef.current = 0;
     if (reconnectTimeoutRef.current) {
       clearTimeout(reconnectTimeoutRef.current);
@@ -525,27 +607,6 @@ export function useDownstreamWebSocket(
     if (simulationIntervalRef.current) {
       clearInterval(simulationIntervalRef.current);
       simulationIntervalRef.current = null;
-    }
-
-    // Set initial stage if passed (e.g. from GET /api/v1/reviews/{reviewId})
-    if (initialStatus) {
-      const normInit = initialStatus.toLowerCase();
-      if (normInit === "failed" || normInit === "error") {
-        setStatus("FAILED");
-        setIsRunning(false);
-      } else {
-        const idx = getDownstreamStageIndex(initialStatus);
-        if (idx !== null) {
-          setStages((prev) =>
-            prev.map((s, i) => ({
-              ...s,
-              status: i < idx ? "completed" : i === idx ? "running" : "pending",
-              message: i === idx ? s.supportingStatus : null,
-              result: i < idx ? getDefaultCompletedResult(i) : null,
-            }))
-          );
-        }
-      }
     }
 
     connect();
@@ -569,7 +630,7 @@ export function useDownstreamWebSocket(
         s.close();
       }
     };
-  }, [reviewId, isMock, initialCompleted, initialStatus, connect, simulatePipeline]);
+  }, [reviewId, isMock, initialCompleted, connect, simulatePipeline]);
 
   return {
     stages,

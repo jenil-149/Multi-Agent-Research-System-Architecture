@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useNavigate, useLocation, useSearchParams } from "react-router-dom";
 import { ArrowLeft, Loader2 } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
@@ -8,6 +8,7 @@ import PastReviewsView, { type TargetSection } from "../components/dashboard/Pas
 import { type PaperSummary } from "../components/PaperSummaryCard";
 import { createReviewTask, submitHumanDecision, getReviewStatus, retryReviewPipeline } from "../lib/api";
 import ResearchProgress from "../components/pipeline/ResearchProgress";
+import { INITIAL_DEMO_STAGES } from "../components/pipeline/types";
 import useReviewWebSocket, { normalizePaper } from "../hooks/useReviewWebSocket";
 import { type ReviewHistoryItem } from "../types";
 import { useAuth } from "../context/AuthContext";
@@ -50,18 +51,29 @@ export default function Dashboard() {
   const [activeQuery, setActiveQuery] = useState<string>("");
   const [hasSearched, setHasSearched] = useState(false);
   const [isPipelineDone, setIsPipelineDone] = useState(false);
+  const [isUpstreamFailed, setIsUpstreamFailed] = useState(false);
   const [pipelineSession, setPipelineSession] = useState(0);
 
   // Screened candidate papers list (initialized empty to prevent stale demo data)
   const [papers, setPapers] = useState<PaperSummary[]>([]);
 
-  // Connect useReviewWebSocket(reviewId) to stream live events
-  const ws = useReviewWebSocket(reviewId);
-
   // Single source of truth for selected paper IDs
   const [selectedPaperIds, setSelectedPaperIds] = useState<string[]>([]);
   const [isLoadingReview, setIsLoadingReview] = useState(false);
   const [reviewBackendStatus, setReviewBackendStatus] = useState<string | null>(null);
+
+  // Connect useReviewWebSocket(reviewId) to stream live events and sync REST stage status
+  const ws = useReviewWebSocket(reviewId, reviewBackendStatus);
+
+  const initialActiveStages = useMemo(
+    () =>
+      INITIAL_DEMO_STAGES.map((s, idx) => ({
+        ...s,
+        status: (idx === 0 ? "running" : "pending") as "running" | "pending",
+        message: idx === 0 ? s.supportingStatus : null,
+      })),
+    []
+  );
   const [papersMode, setPapersMode] = useState<"view" | "screening">(() => {
     const navState = location.state as { papersMode?: string } | null;
     return navState?.papersMode === "screening" ? "screening" : "view";
@@ -80,6 +92,7 @@ export default function Dashboard() {
           setApprovalError(null);
           setApprovalSuccess(null);
           setIsPipelineDone(false);
+          setIsUpstreamFailed(false);
           setHasCompletedActiveWorkflow(false);
           setCompletedWorkflowReviewId(null);
           setReviewBackendStatus(null);
@@ -98,6 +111,7 @@ export default function Dashboard() {
       setPapers([]);
       setSelectedPaperIds([]);
       setIsPipelineDone(false);
+      setIsUpstreamFailed(false);
       setHasCompletedActiveWorkflow(false);
       setCompletedWorkflowReviewId(null);
       setReviewBackendStatus(null);
@@ -106,6 +120,48 @@ export default function Dashboard() {
       setApprovalSuccess(null);
     }
   }, [searchParams, pathname, location.key, location.state]);
+
+  const applyReviewStatusSnapshot = useCallback((res: any) => {
+    if (!res) return;
+    if (res.user_query || res.query) {
+      setActiveQuery(res.user_query || res.query);
+    }
+    if (Array.isArray(res.screened_papers) && res.screened_papers.length > 0) {
+      const normalized = res.screened_papers
+        .map((p: any, idx: number) => normalizePaper(p, idx))
+        .sort(
+          (a: PaperSummary, b: PaperSummary) =>
+            (b.relevanceScore ?? 0) - (a.relevanceScore ?? 0)
+        );
+      // Apply snapshot only if local state has not already been populated by live WebSocket session
+      setPapers((prev) => (prev.length === 0 ? normalized : prev));
+      setSelectedPaperIds((prev) =>
+        prev.length === 0
+          ? normalized.filter((p: any) => p.isSelected !== false).map((p: any) => p.id)
+          : prev
+      );
+    }
+    const statusUpper = String(res.status || "").toUpperCase();
+    setReviewBackendStatus(statusUpper || null);
+    if (statusUpper === "FAILED" || statusUpper === "ERROR") {
+      setIsUpstreamFailed(true);
+      setApprovalError(
+        res.error_message || "Research pipeline failed. Please retry or start a new search."
+      );
+      return;
+    }
+    setIsUpstreamFailed(false);
+    if (
+      statusUpper === "AWAITING_USER_INPUT" ||
+      statusUpper === "AWAITING_APPROVAL" ||
+      statusUpper === "COMPLETED" ||
+      statusUpper === "SYNTHESIS_COMPLETED" ||
+      statusUpper === "PDF_EXTRACTION" ||
+      (Array.isArray(res.screened_papers) && res.screened_papers.length > 0)
+    ) {
+      setIsPipelineDone(true);
+    }
+  }, []);
 
   // Fetch persisted review status and candidate papers from REST API as fallback/cache
   useEffect(() => {
@@ -119,31 +175,7 @@ export default function Dashboard() {
     getReviewStatus(reviewId)
       .then((res) => {
         if (!isActive || !res) return;
-        if (res.user_query) {
-          setActiveQuery(res.user_query);
-        }
-        if (Array.isArray(res.screened_papers) && res.screened_papers.length > 0) {
-          const normalized = res.screened_papers
-            .map((p: any, idx: number) => normalizePaper(p, idx))
-            .sort((a: PaperSummary, b: PaperSummary) => (b.relevanceScore ?? 0) - (a.relevanceScore ?? 0));
-          // Apply snapshot only if local state has not already been populated by live WebSocket session
-          setPapers((prev) => (prev.length === 0 ? normalized : prev));
-          setSelectedPaperIds((prev) =>
-            prev.length === 0
-              ? normalized.filter((p: any) => p.isSelected !== false).map((p: any) => p.id)
-              : prev
-          );
-        }
-        const statusUpper = String(res.status || "").toUpperCase();
-        setReviewBackendStatus(statusUpper || null);
-        if (
-          statusUpper === "AWAITING_USER_INPUT" ||
-          statusUpper === "COMPLETED" ||
-          statusUpper === "PDF_EXTRACTION" ||
-          (Array.isArray(res.screened_papers) && res.screened_papers.length > 0)
-        ) {
-          setIsPipelineDone(true);
-        }
+        applyReviewStatusSnapshot(res);
       })
       .catch((err) => {
         if (!isActive) return;
@@ -158,7 +190,58 @@ export default function Dashboard() {
     return () => {
       isActive = false;
     };
-  }, [reviewId]);
+  }, [reviewId, applyReviewStatusSnapshot]);
+
+  // Periodic REST polling fallback while upstream stages (1-3) are running
+  useEffect(() => {
+    if (!reviewId || !hasSearched || isPipelineDone || isUpstreamFailed || isNonResearchView) {
+      return;
+    }
+
+    let isActive = true;
+    let inFlight = false;
+    const intervalId = window.setInterval(async () => {
+      if (inFlight || !isActive) return;
+      inFlight = true;
+      try {
+        const res = await getReviewStatus(reviewId);
+        if (isActive && res) {
+          applyReviewStatusSnapshot(res);
+        }
+      } catch {
+        // Ignore transient polling errors while WebSocket / next poll continues
+      } finally {
+        inFlight = false;
+      }
+    }, 2500);
+
+    return () => {
+      isActive = false;
+      window.clearInterval(intervalId);
+    };
+  }, [
+    reviewId,
+    hasSearched,
+    isPipelineDone,
+    isUpstreamFailed,
+    isNonResearchView,
+    applyReviewStatusSnapshot,
+  ]);
+
+  // Surface upstream WebSocket failure cleanly
+  useEffect(() => {
+    if (
+      reviewId &&
+      ws.reviewId === reviewId &&
+      ws.status === "FAILED" &&
+      !isPipelineDone
+    ) {
+      setIsUpstreamFailed(true);
+      if (ws.error) {
+        setApprovalError(ws.error);
+      }
+    }
+  }, [reviewId, ws.reviewId, ws.status, ws.error, isPipelineDone]);
 
   // Synchronize actual screened papers from WebSocket when available for active review session
   useEffect(() => {
@@ -248,6 +331,7 @@ export default function Dashboard() {
     setActiveQuery(params.query);
     setHasSearched(true);
     setIsPipelineDone(false);
+    setIsUpstreamFailed(false);
     setPipelineSession((prev) => prev + 1);
 
     // Reset candidates and selection when starting a new search
@@ -363,6 +447,8 @@ export default function Dashboard() {
       // Reset pipeline and candidates only after a successful submission
       setPipelineSession((prev) => prev + 1);
       setIsPipelineDone(false);
+      setIsUpstreamFailed(false);
+      setReviewBackendStatus("QUERY_EXPANSION");
       setPapers([]);
       setSelectedPaperIds([]);
       setHasCompletedActiveWorkflow(false);
@@ -756,14 +842,15 @@ export default function Dashboard() {
                 <ResearchProgress
                   key={`pipeline-session-${pipelineSession}-${activeQuery}`}
                   query={activeQuery}
-                  stages={reviewId ? ws.stages : undefined}
+                  stages={reviewId ? ws.stages : initialActiveStages}
                   isRunning={
                     reviewId
-                      ? ws.isConnected &&
-                        !ws.isPausedForInput &&
+                      ? !ws.isPausedForInput &&
                         ws.status !== "COMPLETED" &&
-                        !isPipelineDone
-                      : undefined
+                        ws.status !== "FAILED" &&
+                        !isPipelineDone &&
+                        !isUpstreamFailed
+                      : !isPipelineDone && !isUpstreamFailed
                   }
                   isCompleted={
                     reviewId
@@ -779,6 +866,16 @@ export default function Dashboard() {
                   isFindingMore={isFindingMore}
                 />
               </div>
+
+              {isUpstreamFailed && approvalError && !isPipelineDone && (
+                <div
+                  className="w-full mb-5 p-4 rounded-xl text-xs sm:text-sm bg-red-50 border border-red-200/80 text-red-800 flex items-start gap-2.5 animate-in fade-in"
+                  role="alert"
+                >
+                  <span className="font-bold text-red-600 shrink-0">✕</span>
+                  <p className="flex-1">{approvalError}</p>
+                </div>
+              )}
 
               {/* Completed Search Results (Paper Approval Grid on the SAME page) */}
               {isPipelineDone && (

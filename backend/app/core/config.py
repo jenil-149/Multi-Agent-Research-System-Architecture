@@ -103,6 +103,13 @@ class Settings(BaseSettings):
     # Hugging Face Hub (Authenticated weights download & high rate limits)
     HF_TOKEN: str = os.getenv("HF_TOKEN", "")
 
+    # Local Embedding Configuration (SentenceTransformers)
+    EMBEDDING_PROVIDER: str = os.getenv("EMBEDDING_PROVIDER", "local")
+    EMBEDDING_MODEL: str = os.getenv("EMBEDDING_MODEL", "all-MiniLM-L6-v2")
+    EMBEDDING_DIMENSION: int = int(os.getenv("EMBEDDING_DIMENSION", "384"))
+    EMBEDDING_DEVICE: str = os.getenv("EMBEDDING_DEVICE", "auto")
+    EMBEDDING_BATCH_SIZE: int = int(os.getenv("EMBEDDING_BATCH_SIZE", "32"))
+
     # Groq Cloud Fallback LLM
     GROQ_API_KEY: str = os.getenv("GROQ_API_KEY", "")
     GROQ_MODEL: str = os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b")

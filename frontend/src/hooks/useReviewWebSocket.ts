@@ -167,7 +167,10 @@ function getStageIndex(stageName: string): number | null {
   return null;
 }
 
-export function useReviewWebSocket(reviewId: string | null): ReviewWebSocketState {
+export function useReviewWebSocket(
+  reviewId: string | null,
+  initialStatus?: string | null
+): ReviewWebSocketState {
   const [sessionReviewId, setSessionReviewId] = useState<string | null>(reviewId);
   const [stages, setStages] = useState<PipelineStage[]>(() =>
     INITIAL_DEMO_STAGES.map((s) => ({ ...s }))
@@ -486,11 +489,99 @@ export function useReviewWebSocket(reviewId: string | null): ReviewWebSocketStat
         clearTimeout(reconnectTimeoutRef.current);
       }
       if (socketRef.current) {
-        socketRef.current.close();
+        const s = socketRef.current;
         socketRef.current = null;
+        s.onopen = null;
+        s.onmessage = null;
+        s.onerror = null;
+        s.onclose = null;
+        s.close();
       }
     };
   }, [reviewId, connect]);
+
+  // Synchronize upstream stages monotonically from REST snapshots without reconnecting WebSocket
+  useEffect(() => {
+    if (!reviewId || !initialStatus) return;
+    const normInit = initialStatus.toUpperCase().replace(/[\s-]/g, "_");
+
+    if (normInit === "FAILED" || normInit === "ERROR") {
+      if (!isPausedForInputRef.current && !isCompletedRef.current) {
+        setStatus("FAILED");
+      }
+      return;
+    }
+
+    if (
+      normInit === "AWAITING_USER_INPUT" ||
+      normInit === "AWAITING_APPROVAL" ||
+      normInit === "HUMAN_IN_LOOP"
+    ) {
+      setIsPausedForInput(true);
+      isPausedForInputRef.current = true;
+      setStatus("AWAITING_USER_INPUT");
+      setStages((prev) =>
+        prev.map((stg) => ({
+          ...stg,
+          status: "completed",
+          message: null,
+        }))
+      );
+      return;
+    }
+
+    if (
+      normInit === "COMPLETED" ||
+      normInit === "SYNTHESIS_COMPLETED" ||
+      normInit === "PDF_EXTRACTION" ||
+      normInit === "VECTOR_EMBEDDING" ||
+      normInit === "GAP_ANALYSIS" ||
+      normInit === "CITATION_VERIFICATION" ||
+      normInit === "REPORT_SYNTHESIS"
+    ) {
+      setStatus("COMPLETED");
+      isCompletedRef.current = true;
+      setStages((prev) =>
+        prev.map((stg) => ({
+          ...stg,
+          status: "completed",
+          message: null,
+        }))
+      );
+      return;
+    }
+
+    const idx = getStageIndex(initialStatus);
+    if (idx !== null) {
+      const upstreamEnums: ReviewStatus[] = [
+        "QUERY_EXPANSION",
+        "PAPER_DISCOVERY",
+        "SCREENING",
+      ];
+      setStages((prev) => {
+        const highestActiveOrDone = prev.reduce(
+          (max, s, i) => (s.status === "running" || s.status === "completed" ? i : max),
+          -1
+        );
+        if (highestActiveOrDone > idx || prev[idx]?.status === "completed") {
+          return prev;
+        }
+        return prev.map((stg, i) => {
+          if (stg.status === "completed") return stg;
+          return {
+            ...stg,
+            status: i < idx ? "completed" : i === idx ? "running" : "pending",
+            message: i === idx ? (stg.message || stg.supportingStatus) : null,
+          };
+        });
+      });
+      setStatus((prev) => {
+        const prevIdx = getStageIndex(prev);
+        if (prevIdx !== null && prevIdx > idx) return prev;
+        return upstreamEnums[idx] || prev;
+      });
+    }
+  }, [reviewId, initialStatus]);
 
   return {
     reviewId: sessionReviewId,

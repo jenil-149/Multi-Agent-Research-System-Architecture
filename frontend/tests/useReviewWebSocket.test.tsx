@@ -195,4 +195,28 @@ describe("useReviewWebSocket", () => {
 
     unmount();
   });
+
+  it("syncs upstream stages from initialStatus without reconnecting WebSocket", () => {
+    vi.stubGlobal("WebSocket", MockWebSocket);
+    const { result, rerender } = renderHook(
+      ({ initialStatus }: { initialStatus?: string | null }) =>
+        useReviewWebSocket("rev-sync", initialStatus),
+      { initialProps: { initialStatus: null as string | null } }
+    );
+    expect(MockWebSocket.instances).toHaveLength(1);
+    expect(result.current.stages[0]?.status).toBe("running");
+
+    rerender({ initialStatus: "paper_discovery" });
+    expect(MockWebSocket.instances).toHaveLength(1);
+    expect(result.current.stages[0]?.status).toBe("completed");
+    expect(result.current.stages[1]?.status).toBe("running");
+
+    // Stale earlier status must not regress stage 1
+    rerender({ initialStatus: "query_expansion" });
+    expect(result.current.stages[1]?.status).toBe("running");
+
+    rerender({ initialStatus: "awaiting_user_input" });
+    expect(result.current.isPausedForInput).toBe(true);
+    expect(result.current.stages.every((s) => s.status === "completed")).toBe(true);
+  });
 });

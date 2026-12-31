@@ -1,9 +1,10 @@
-"""Vector embedding and text chunking service using pgvector and sentence-transformers."""
+"""Vector embedding and text chunking service using pgvector and local sentence-transformers."""
 
 import asyncio
 import hashlib
 import logging
 import os
+import threading
 from typing import Any, Optional
 
 from sqlalchemy import delete, select
@@ -12,100 +13,68 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.models.chunk import PaperChunk
 from app.models.paper import Paper
+from app.services.embedding_provider import (
+    DEFAULT_EMBEDDING_DIMENSION,
+    DEFAULT_EMBEDDING_MODEL,
+    encode_documents_with_model,
+    encode_query_with_model,
+    l2_normalize,
+    load_sentence_transformer_model,
+    resolve_device,
+)
 
 logger = logging.getLogger(__name__)
 settings = Settings()
 
-EMBEDDING_DIMENSION = 384
-GEMINI_EMBEDDING_MODEL = "gemini-embedding-001"
-GEMINI_EMBEDDING_BATCH_SIZE = 100
+EMBEDDING_DIMENSION = int(getattr(settings, "EMBEDDING_DIMENSION", DEFAULT_EMBEDDING_DIMENSION))
 
-_ST_MODEL = None
+_ST_MODEL: Any = None
+_ST_MODEL_LOCK = threading.Lock()
 
 
 def _l2_normalize(vector: list[float]) -> list[float]:
-    """L2-normalize a vector (required for truncated Gemini Matryoshka embeddings)."""
-    norm = sum(x * x for x in vector) ** 0.5
-    if norm > 0:
-        return [round(x / norm, 6) for x in vector]
-    return [round(float(x), 6) for x in vector]
+    """L2-normalize a vector for consistent cosine similarity search."""
+    return l2_normalize(vector)
 
 
-def _get_gemini_api_key() -> str:
-    """Return configured Gemini API key from settings or environment."""
-    return (getattr(settings, "GEMINI_API_KEY", "") or os.environ.get("GEMINI_API_KEY", "")).strip()
-
-
-def _get_gemini_client():
-    """Return a google.genai Client if GEMINI_API_KEY is configured, else None."""
-    api_key = _get_gemini_api_key()
-    if not api_key:
-        return None
-    try:
-        from google import genai
-
-        return genai.Client(api_key=api_key)
-    except Exception as err:
-        logger.warning(f"Could not initialize Gemini client: {err}")
-        return None
-
-
-def _embed_with_gemini_sync(
-    client: Any,
-    texts: list[str],
-    task_type: str = "RETRIEVAL_DOCUMENT",
-    output_dimensionality: int = EMBEDDING_DIMENSION,
-) -> list[list[float]]:
-    """Generate and L2-normalize Matryoshka embeddings via Gemini."""
-    from google.genai import types
-
-    results: list[list[float]] = []
-    for i in range(0, len(texts), GEMINI_EMBEDDING_BATCH_SIZE):
-        batch = texts[i : i + GEMINI_EMBEDDING_BATCH_SIZE]
-        response = client.models.embed_content(
-            model=GEMINI_EMBEDDING_MODEL,
-            contents=batch,
-            config=types.EmbedContentConfig(
-                output_dimensionality=output_dimensionality,
-                task_type=task_type,
-            ),
-        )
-        for emb in response.embeddings:
-            results.append(_l2_normalize([float(x) for x in emb.values]))
-    return results
-
-
-def _get_embedding_model():
-    """Lazy-load sentence-transformers model (100% free open-source local embeddings)."""
+def _get_embedding_model() -> Any:
+    """Thread-safe singleton loader for the local sentence-transformers model."""
     global _ST_MODEL
-    if _ST_MODEL is None:
+    if _ST_MODEL is not None:
+        return _ST_MODEL
+
+    with _ST_MODEL_LOCK:
+        if _ST_MODEL is not None:
+            return _ST_MODEL
+
+        model_name = (
+            getattr(settings, "EMBEDDING_MODEL", DEFAULT_EMBEDDING_MODEL) or DEFAULT_EMBEDDING_MODEL
+        ).strip()
+        device = resolve_device(getattr(settings, "EMBEDDING_DEVICE", "auto"))
+        hf_token = getattr(settings, "HF_TOKEN", "") or os.environ.get("HF_TOKEN", "")
+
         try:
-            from sentence_transformers import SentenceTransformer
-
-            hf_token = getattr(settings, "HF_TOKEN", "") or os.environ.get("HF_TOKEN", "")
-            if hf_token:
-                os.environ["HF_TOKEN"] = hf_token
-                os.environ["HUGGINGFACE_HUB_TOKEN"] = hf_token
-
-            token_param = hf_token if hf_token else None
-            try:
-                _ST_MODEL = SentenceTransformer("all-MiniLM-L6-v2", token=token_param)
-            except TypeError:
-                _ST_MODEL = SentenceTransformer("all-MiniLM-L6-v2")
-
-            logger.info("Loaded local sentence-transformers model: all-MiniLM-L6-v2 (384D)")
+            _ST_MODEL = load_sentence_transformer_model(
+                model_name=model_name,
+                device=device,
+                hf_token=hf_token,
+            )
+            logger.info(
+                "Loaded local sentence-transformers model: %s (%dD) on device=%s",
+                model_name,
+                EMBEDDING_DIMENSION,
+                device,
+            )
         except Exception as err:
-            logger.warning(f"Could not load sentence-transformers model: {err}")
+            logger.warning("Could not load sentence-transformers model '%s': %s", model_name, err)
             _ST_MODEL = False
+
     return _ST_MODEL
 
 
 def is_embedding_model_available() -> bool:
-    """Check if Gemini embeddings or the local sentence-transformers model is available."""
-    if _get_gemini_api_key():
-        return True
-    model = _get_embedding_model()
-    return bool(model)
+    """Check if the local sentence-transformers model is available."""
+    return bool(_get_embedding_model())
 
 
 def format_section_name(name: str) -> str:
@@ -219,51 +188,8 @@ def chunk_paper_sections(
     return all_chunks
 
 
-async def generate_embedding(
-    text: str,
-    allow_fallback: bool = True,
-    task_type: str = "RETRIEVAL_QUERY",
-) -> list[float]:
-    """Generate a 384D L2-normalized vector embedding via Gemini (preferred) or sentence-transformers.
-
-    If allow_fallback is False, raises RuntimeError when no embedding backend is available
-    rather than returning pseudo-embeddings.
-    """
-    gemini_client = _get_gemini_client()
-    if gemini_client:
-        try:
-            vecs = await asyncio.to_thread(
-                _embed_with_gemini_sync,
-                gemini_client,
-                [text],
-                task_type,
-                EMBEDDING_DIMENSION,
-            )
-            if vecs:
-                return vecs[0]
-        except Exception as err:
-            logger.warning(f"Gemini embedding error: {err}")
-            if not allow_fallback:
-                raise RuntimeError(f"Gemini failed to encode text: {err}") from err
-
-    model = _get_embedding_model()
-
-    if model:
-        try:
-            vec = await asyncio.to_thread(model.encode, text, convert_to_numpy=True)
-            return [round(float(x), 6) for x in vec.tolist()]
-        except Exception as err:
-            logger.warning(f"SentenceTransformer encoding error: {err}")
-            if not allow_fallback:
-                raise RuntimeError(f"SentenceTransformer failed to encode text: {err}") from err
-
-    if not allow_fallback:
-        raise RuntimeError(
-            "SentenceTransformer ('all-MiniLM-L6-v2') is unavailable; "
-            "semantic embedding cannot be generated."
-        )
-
-    # Fallback deterministic pseudo-embedding vector of 384 floats if sentence-transformers unavailable
+def _deterministic_fallback_vector(text: str) -> list[float]:
+    """Generate a deterministic L2-normalized pseudo-vector when fallback is explicitly allowed."""
     seed_hash = hashlib.sha256(text.encode("utf-8")).digest()
     vector = [
         round(((seed_hash[i % len(seed_hash)] + i) % 256) / 255.0 - 0.5, 6)
@@ -272,61 +198,99 @@ async def generate_embedding(
     return _l2_normalize(vector)
 
 
+async def generate_embedding(
+    text: str,
+    allow_fallback: bool = True,
+) -> list[float]:
+    """Generate a 384D L2-normalized query embedding via local sentence-transformers.
+
+    If allow_fallback is False, raises RuntimeError when the local embedding model
+    is unavailable or fails to encode rather than returning pseudo-embeddings.
+    """
+    model = _get_embedding_model()
+    model_name = getattr(settings, "EMBEDDING_MODEL", DEFAULT_EMBEDDING_MODEL)
+
+    if model:
+        try:
+            return await asyncio.to_thread(encode_query_with_model, model, text)
+        except Exception as err:
+            logger.warning("SentenceTransformer encoding error: %s", err)
+            if not allow_fallback:
+                raise RuntimeError(f"SentenceTransformer failed to encode text: {err}") from err
+
+    if not allow_fallback:
+        raise RuntimeError(
+            f"SentenceTransformer ('{model_name}') is unavailable; "
+            "semantic embedding cannot be generated."
+        )
+
+    return _deterministic_fallback_vector(text)
+
+
 async def generate_embeddings_batch(
     texts: list[str],
     allow_fallback: bool = True,
-    task_type: str = "RETRIEVAL_DOCUMENT",
+    batch_size: Optional[int] = None,
 ) -> list[list[float]]:
-    """Generate 384D L2-normalized vector embeddings for a batch of texts."""
+    """Generate 384D L2-normalized document embeddings for a batch of texts locally."""
     if not texts:
         return []
 
-    gemini_client = _get_gemini_client()
-    if gemini_client:
-        try:
-            return await asyncio.to_thread(
-                _embed_with_gemini_sync,
-                gemini_client,
-                texts,
-                task_type,
-                EMBEDDING_DIMENSION,
-            )
-        except Exception as err:
-            logger.warning(f"Gemini batch embedding error: {err}")
-            if not allow_fallback:
-                raise RuntimeError(f"Gemini failed to encode batch: {err}") from err
-
     model = _get_embedding_model()
+    model_name = getattr(settings, "EMBEDDING_MODEL", DEFAULT_EMBEDDING_MODEL)
+    effective_batch_size = (
+        batch_size if batch_size is not None else getattr(settings, "EMBEDDING_BATCH_SIZE", 32)
+    )
+
     if model:
         try:
-            import inspect
-
-            encode_kwargs: dict[str, Any] = {
-                "convert_to_numpy": True,
-                "show_progress_bar": False,
-            }
-            try:
-                sig = inspect.signature(model.encode)
-                if "batch_size" in sig.parameters:
-                    encode_kwargs["batch_size"] = 16
-            except Exception:
-                pass
-
-            vecs = await asyncio.to_thread(model.encode, texts, **encode_kwargs)
-            return [[round(float(x), 6) for x in vec] for vec in vecs]
+            return await asyncio.to_thread(
+                encode_documents_with_model,
+                model,
+                texts,
+                batch_size=effective_batch_size,
+            )
         except Exception as err:
-            logger.warning(f"SentenceTransformer batch encoding error: {err}")
+            logger.warning("SentenceTransformer batch encoding error: %s", err)
             if not allow_fallback:
                 raise RuntimeError(f"SentenceTransformer failed to encode batch: {err}") from err
 
     if not allow_fallback:
         raise RuntimeError(
-            "SentenceTransformer ('all-MiniLM-L6-v2') is unavailable; "
+            f"SentenceTransformer ('{model_name}') is unavailable; "
             "semantic embedding cannot be generated."
         )
 
-    # Fallback deterministic pseudo-embedding
-    return [await generate_embedding(t, allow_fallback=True) for t in texts]
+    return [_deterministic_fallback_vector(t) for t in texts]
+
+
+def _has_valid_embedding(chunk: PaperChunk) -> bool:
+    """Return True when a PaperChunk has a non-null embedding matching EMBEDDING_DIMENSION."""
+    emb = getattr(chunk, "embedding", None)
+    if emb is None:
+        return False
+    try:
+        return len(emb) == EMBEDDING_DIMENSION
+    except TypeError:
+        return False
+
+
+def _prepare_clean_chunks(chunks_meta: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Sanitize chunk metadata and filter out empty content entries."""
+    prepared: list[dict[str, Any]] = []
+    for c in chunks_meta:
+        clean_content = str(c["content"]).replace("\x00", "")
+        if not clean_content.strip():
+            continue
+        clean_section = str(c["section_name"]).replace("\x00", "")[:150] or "Full Text"
+        prepared.append(
+            {
+                "chunk_index": int(c["chunk_index"]),
+                "section_name": clean_section,
+                "content": clean_content,
+            }
+        )
+    return prepared
 
 
 async def store_paper_chunks(
@@ -339,53 +303,117 @@ async def store_paper_chunks(
     allow_fallback: bool = True,
     replace_existing: bool = False,
 ) -> list[PaperChunk]:
-    """Chunk paper text, generate embeddings, and insert PaperChunk records into PostgreSQL.
+    """Chunk paper text, generate local embeddings, and persist PaperChunk records.
 
-    When replace_existing=True, acquires a row-level lock on the Paper record before deleting
-    and re-inserting chunks to ensure concurrent serialization and prevent race conditions.
+    When replace_existing=True:
+    - Acquires a row-level lock on the Paper record to serialize concurrent updates.
+    - Checks existing PaperChunk rows; if chunk indexes, sections, contents, and 384D
+      embeddings already match, skips deletion and avoids redundant re-embedding.
+    - When partial or changed chunks exist, reuses matching valid embeddings and generates
+      new embeddings before replacing stale rows so failures never wipe valid data.
     """
-    if replace_existing:
-        # Acquire row-level lock on Paper to serialize concurrent reprocessing for the same paper
-        await db.execute(select(Paper.id).where(Paper.id == paper_id).with_for_update())
-        await db.execute(delete(PaperChunk).where(PaperChunk.paper_id == paper_id))
-
     chunks_meta = chunk_paper_sections(
         sections=sections or {},
         full_text=full_text or "",
         chunk_size=chunk_size,
         overlap=overlap,
     )
+    prepared_chunks = _prepare_clean_chunks(chunks_meta)
 
-    if not chunks_meta:
-        logger.warning(f"No text or sections provided for paper_id={paper_id}")
+    reusable_embeddings: dict[tuple[str, str], list[float]] = {}
+
+    if replace_existing:
+        # Acquire row-level lock on Paper to serialize concurrent reprocessing for the same paper
+        await db.execute(select(Paper.id).where(Paper.id == paper_id).with_for_update())
+
+        if not prepared_chunks:
+            await db.execute(delete(PaperChunk).where(PaperChunk.paper_id == paper_id))
+            logger.warning("No text or sections provided for paper_id=%s", paper_id)
+            return []
+
+        existing_res = await db.execute(
+            select(PaperChunk)
+            .where(PaperChunk.paper_id == paper_id)
+            .order_by(PaperChunk.chunk_index, PaperChunk.id)
+        )
+        existing_chunks = [c for c in existing_res.scalars().all() if isinstance(c, PaperChunk)]
+
+        if (
+            len(existing_chunks) == len(prepared_chunks)
+            and all(_has_valid_embedding(c) for c in existing_chunks)
+            and all(
+                (c.chunk_index, c.section_name, c.content)
+                == (p["chunk_index"], p["section_name"], p["content"])
+                for c, p in zip(existing_chunks, prepared_chunks, strict=True)
+            )
+        ):
+            logger.info(
+                "Skipping re-embedding for paper_id=%s: %d valid chunks already exist.",
+                paper_id,
+                len(existing_chunks),
+            )
+            return existing_chunks
+
+        for c in existing_chunks:
+            if _has_valid_embedding(c):
+                reusable_embeddings[(c.section_name, c.content)] = [float(x) for x in c.embedding]
+
+    if not prepared_chunks:
+        if not chunks_meta:
+            logger.warning("No text or sections provided for paper_id=%s", paper_id)
+        else:
+            await db.flush()
         return []
 
-    texts = [c["content"] for c in chunks_meta]
-    embeddings = await generate_embeddings_batch(texts, allow_fallback=allow_fallback)
+    embeddings: list[Optional[list[float]]] = [None] * len(prepared_chunks)
+    missing_indices: list[int] = []
+    missing_texts: list[str] = []
+
+    for idx, p in enumerate(prepared_chunks):
+        cached = reusable_embeddings.get((p["section_name"], p["content"]))
+        if cached is not None:
+            embeddings[idx] = cached
+        else:
+            missing_indices.append(idx)
+            missing_texts.append(p["content"])
+
+    if missing_texts:
+        generated = await generate_embeddings_batch(missing_texts, allow_fallback=allow_fallback)
+        for idx, emb in zip(missing_indices, generated, strict=True):
+            embeddings[idx] = emb
+
+    final_embeddings: list[list[float]] = []
+    for emb in embeddings:
+        if emb is None or len(emb) != EMBEDDING_DIMENSION:
+            got = 0 if emb is None else len(emb)
+            raise ValueError(
+                f"Embedding dimension mismatch: expected {EMBEDDING_DIMENSION}, got {got}"
+            )
+        final_embeddings.append(emb)
+
+    if replace_existing:
+        await db.execute(delete(PaperChunk).where(PaperChunk.paper_id == paper_id))
 
     db_chunks: list[PaperChunk] = []
-
-    for c, emb in zip(chunks_meta, embeddings, strict=True):
-        if len(emb) != EMBEDDING_DIMENSION:
-            raise ValueError(
-                f"Embedding dimension mismatch: expected {EMBEDDING_DIMENSION}, got {len(emb)}"
-            )
-        clean_content = str(c["content"]).replace("\x00", "")
-        clean_section = str(c["section_name"]).replace("\x00", "")[:150] or "Full Text"
-        if not clean_content.strip():
-            continue
+    for p, emb in zip(prepared_chunks, final_embeddings, strict=True):
         chunk_obj = PaperChunk(
             paper_id=paper_id,
-            chunk_index=c["chunk_index"],
-            section_name=clean_section,
-            content=clean_content,
+            chunk_index=p["chunk_index"],
+            section_name=p["section_name"],
+            content=p["content"],
             embedding=emb,
         )
         db.add(chunk_obj)
         db_chunks.append(chunk_obj)
 
     await db.flush()
-    logger.info(f"Successfully stored {len(db_chunks)} chunks for paper_id={paper_id}")
+    logger.info(
+        "Successfully stored %d chunks for paper_id=%s (reused=%d, embedded=%d)",
+        len(db_chunks),
+        paper_id,
+        len(prepared_chunks) - len(missing_texts),
+        len(missing_texts),
+    )
     return db_chunks
 
 

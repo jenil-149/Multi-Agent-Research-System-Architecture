@@ -102,4 +102,22 @@ describe("ReviewDetail recovery", () => {
     expect(getReviewStatus).toHaveBeenCalledTimes(3);
     expect(screen.queryByRole("button", { name: "Retry from Failed Step" })).toBeNull();
   });
+
+  it("polls REST while active and displays completion state without WebSocket events", async () => {
+    vi.mocked(getReviewStatus)
+      .mockResolvedValueOnce({ status: "pdf_extraction", query: "Polled review" })
+      .mockResolvedValueOnce({
+        status: "completed",
+        query: "Polled review",
+        synthesized_review: { title: "Polled Report Title" },
+      });
+
+    mount();
+    await flush();
+    expect(screen.getByTestId("initial-status").textContent).toBe("pdf_extraction");
+
+    await act(async () => vi.advanceTimersByTimeAsync(2500));
+    expect(screen.getByRole("heading", { name: "Polled Report Title" })).toBeTruthy();
+    expect(getReviewStatus).toHaveBeenCalledTimes(2);
+  });
 });

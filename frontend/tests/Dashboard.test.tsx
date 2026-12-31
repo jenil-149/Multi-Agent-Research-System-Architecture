@@ -3,7 +3,8 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import Dashboard from "../src/pages/Dashboard";
-import { retryReviewPipeline } from "../src/lib/api";
+import { getReviewStatus, retryReviewPipeline } from "../src/lib/api";
+import { normalizePaper } from "../src/hooks/useReviewWebSocket";
 import type { PastReviewsViewProps } from "../src/components/dashboard/PastReviewsView";
 import type { ReviewHistoryItem } from "../src/types";
 
@@ -94,5 +95,44 @@ describe("Dashboard failed-review routing", () => {
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Failed review" })));
     expect(retryReviewPipeline).not.toHaveBeenCalled();
     expect(location()).toBe("/dashboard?tab=papers&review_id=review%2Fa%3Fb");
+  });
+
+  it("polls active upstream review and navigates directly to papers when screening completes", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(normalizePaper).mockImplementation((p: any, idx: number) => ({
+        id: String(p?.id ?? idx),
+        title: String(p?.title ?? "Paper"),
+        authors: "Author",
+        year: 2026,
+        venue: "arXiv",
+        abstract: "",
+        tags: [],
+        relevanceScore: 90,
+        isSelected: true,
+      }));
+      vi.mocked(getReviewStatus)
+        .mockResolvedValueOnce({ status: "paper_discovery", user_query: "Polled query" })
+        .mockResolvedValueOnce({
+          status: "awaiting_user_input",
+          user_query: "Polled query",
+          screened_papers: [{ id: "101", title: "Relevant Paper", relevance_score: 0.9 }],
+        });
+
+      render(
+        <MemoryRouter initialEntries={["/dashboard?tab=research&review_id=rev-poll"]}>
+          <Dashboard />
+          <Location />
+        </MemoryRouter>
+      );
+
+      await act(async () => {});
+      expect(location()).toBe("/dashboard?tab=research&review_id=rev-poll");
+
+      await act(async () => vi.advanceTimersByTimeAsync(2500));
+      expect(location()).toBe("/dashboard?tab=papers&review_id=rev-poll");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
