@@ -465,7 +465,7 @@ def test_chunking_boundaries_length_1000_and_1001():
 
 @pytest.mark.asyncio
 async def test_sequential_retry_idempotent():
-    """Verify sequential node execution replaces existing chunks without duplication."""
+    """Verify sequential node execution avoids deleting/re-embedding valid unchanged chunks."""
     p = Paper(id=1, title="Idempotency Test Paper", arxiv_id="2401.00001", review_id=2)
     mock_db = MockAsyncSession(papers=[p])
 
@@ -483,13 +483,37 @@ async def test_sequential_retry_idempotent():
     assert res1["chunks_stored_count"] == 1
     assert len(mock_db.added_chunks) == 1
 
-    # Clear mock session added list to simulate existing DB state
+    # Simulate persisted PaperChunk returned on retry SELECT
+    persisted_chunk = mock_db.added_chunks[0]
     mock_db.added_chunks.clear()
 
-    # Run 2 (retry)
-    res2 = await vector_embedding_node(state, db=mock_db)
+    async def execute_with_existing_chunks(stmt):
+        mock_db.executed_stmts.append(stmt)
+        stmt_str = str(stmt).lower()
+        if "with_for_update" in stmt_str or "for update" in stmt_str:
+            mock_db.with_for_update_called = True
+        items = [persisted_chunk] if "paper_chunks" in stmt_str and "select" in stmt_str else [p]
+
+        class _Res:
+            def scalars(self):
+                class _Scalars:
+                    def all(self_inner):
+                        return items
+
+                return _Scalars()
+
+        return _Res()
+
+    mock_db.execute = execute_with_existing_chunks
+
+    # Run 2 (retry) - must skip re-embedding and NOT insert duplicate chunks
+    with patch(
+        "app.services.vector_service.generate_embeddings_batch",
+        side_effect=AssertionError("Should not re-embed valid unchanged chunks on retry"),
+    ):
+        res2 = await vector_embedding_node(state, db=mock_db)
     assert res2["chunks_stored_count"] == 1
-    assert len(mock_db.added_chunks) == 1
+    assert len(mock_db.added_chunks) == 0
     assert mock_db.with_for_update_called is True
 
 
@@ -685,13 +709,22 @@ def test_normalize_identifier_preserves_doi_suffix_with_pdf():
 # ==============================================================================
 
 
-def test_real_sentence_transformer_integration():
-    """Integration test verifying real all-MiniLM-L6-v2 inference when installed."""
-    st = pytest.importorskip("sentence_transformers")
-    model = st.SentenceTransformer("all-MiniLM-L6-v2")
-    vec = model.encode(
-        "Real sentence-transformers integration test sentence.", convert_to_numpy=True
-    )
-    assert len(vec) == 384
-    norm = sum(x * x for x in vec) ** 0.5
+@pytest.mark.asyncio
+async def test_real_sentence_transformer_integration():
+    """Integration test verifying real all-MiniLM-L6-v2 singleton inference & query/doc consistency."""
+    pytest.importorskip("sentence_transformers")
+    import app.services.vector_service as vs
+
+    vs._ST_MODEL = None
+    assert vs.is_embedding_model_available() is True
+
+    text = "Real sentence-transformers integration test sentence."
+    query_vec = await vs.generate_embedding(text, allow_fallback=False)
+    doc_vecs = await vs.generate_embeddings_batch([text], allow_fallback=False)
+
+    assert len(query_vec) == 384
+    assert len(doc_vecs) == 1
+    assert len(doc_vecs[0]) == 384
+    assert query_vec == doc_vecs[0]
+    norm = sum(x * x for x in query_vec) ** 0.5
     assert pytest.approx(norm, rel=1e-3) == 1.0

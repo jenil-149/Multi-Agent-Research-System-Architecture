@@ -160,20 +160,40 @@ def test_get_embedding_model_loads_with_token(monkeypatch):
     calls = []
 
     class FakeSentenceTransformer:
-        def __init__(self, model_name, token=None):
-            calls.append((model_name, token))
+        def __init__(self, model_name, device=None, token=None):
+            calls.append((model_name, device, token))
 
     fake_module = ModuleType("sentence_transformers")
     fake_module.SentenceTransformer = FakeSentenceTransformer
     monkeypatch.setitem(sys.modules, "sentence_transformers", fake_module)
     monkeypatch.setattr(vector_service, "_ST_MODEL", None)
     monkeypatch.setattr(vector_service.settings, "HF_TOKEN", "test-token", raising=False)
+    monkeypatch.setattr(vector_service.settings, "EMBEDDING_DEVICE", "cpu", raising=False)
     monkeypatch.setattr(os, "environ", dict(os.environ), raising=False)
 
     model = vector_service._get_embedding_model()
     assert isinstance(model, FakeSentenceTransformer)
-    assert calls == [("all-MiniLM-L6-v2", "test-token")]
+    assert calls == [("all-MiniLM-L6-v2", "cpu", "test-token")]
     assert vector_service.is_embedding_model_available() is True
+
+
+def test_get_embedding_model_singleton_reused(monkeypatch):
+    init_count = 0
+
+    class FakeSentenceTransformer:
+        def __init__(self, model_name, **kwargs):
+            nonlocal init_count
+            init_count += 1
+
+    fake_module = ModuleType("sentence_transformers")
+    fake_module.SentenceTransformer = FakeSentenceTransformer
+    monkeypatch.setitem(sys.modules, "sentence_transformers", fake_module)
+    monkeypatch.setattr(vector_service, "_ST_MODEL", None)
+
+    first = vector_service._get_embedding_model()
+    second = vector_service._get_embedding_model()
+    assert first is second
+    assert init_count == 1
 
 
 def test_get_embedding_model_retries_without_token_parameter(monkeypatch):
@@ -182,19 +202,20 @@ def test_get_embedding_model_retries_without_token_parameter(monkeypatch):
     class FakeSentenceTransformer:
         def __init__(self, model_name, **kwargs):
             calls.append(kwargs)
-            if "token" in kwargs:
-                raise TypeError("token argument not supported")
+            if "device" in kwargs or "token" in kwargs:
+                raise TypeError("unsupported argument")
 
     fake_module = ModuleType("sentence_transformers")
     fake_module.SentenceTransformer = FakeSentenceTransformer
     monkeypatch.setitem(sys.modules, "sentence_transformers", fake_module)
     monkeypatch.setattr(vector_service, "_ST_MODEL", None)
     monkeypatch.setattr(vector_service.settings, "HF_TOKEN", "", raising=False)
+    monkeypatch.setattr(vector_service.settings, "EMBEDDING_DEVICE", "cpu", raising=False)
     monkeypatch.delenv("HF_TOKEN", raising=False)
 
     model = vector_service._get_embedding_model()
     assert isinstance(model, FakeSentenceTransformer)
-    assert calls == [{"token": None}, {}]
+    assert calls == [{"device": "cpu", "token": None}, {"token": None}, {}]
 
 
 def test_get_embedding_model_failure_sets_false(monkeypatch):
@@ -208,12 +229,17 @@ def test_get_embedding_model_failure_sets_false(monkeypatch):
     monkeypatch.setitem(sys.modules, "sentence_transformers", fake_module)
     monkeypatch.setattr(vector_service, "_ST_MODEL", None)
     monkeypatch.setattr(vector_service.settings, "HF_TOKEN", "", raising=False)
-    monkeypatch.setattr(vector_service.settings, "GEMINI_API_KEY", "", raising=False)
+    monkeypatch.setattr(vector_service.settings, "GEMINI_API_KEY", "unused-key", raising=False)
     monkeypatch.delenv("HF_TOKEN", raising=False)
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
 
     assert vector_service._get_embedding_model() is False
     assert vector_service.is_embedding_model_available() is False
+
+
+def test_no_gemini_embedding_calls_exist():
+    assert not hasattr(vector_service, "_get_gemini_client")
+    assert not hasattr(vector_service, "_embed_with_gemini_sync")
+    assert not hasattr(vector_service, "GEMINI_EMBEDDING_MODEL")
 
 
 # generate_embedding -----------------------------------------------------------
@@ -221,33 +247,30 @@ def test_get_embedding_model_failure_sets_false(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_generate_embedding_fallback_is_384d_normalized_and_deterministic(monkeypatch):
-    monkeypatch.setattr(vector_service, "_get_gemini_client", lambda: None)
     monkeypatch.setattr(vector_service, "_get_embedding_model", lambda: None)
     a = await generate_embedding("fallback text", allow_fallback=True)
     b = await generate_embedding("fallback text", allow_fallback=True)
     assert a == b
-    assert len(a) == EMBEDDING_DIMENSION
+    assert len(a) == EMBEDDING_DIMENSION == 384
     assert pytest.approx(sum(x * x for x in a) ** 0.5, rel=1e-3) == 1.0
 
 
 @pytest.mark.asyncio
 async def test_generate_embedding_unavailable_strict(monkeypatch):
-    monkeypatch.setattr(vector_service, "_get_gemini_client", lambda: None)
     monkeypatch.setattr(vector_service, "_get_embedding_model", lambda: None)
     with pytest.raises(RuntimeError, match="unavailable"):
         await generate_embedding("query", allow_fallback=False)
 
 
 @pytest.mark.asyncio
-async def test_generate_embedding_model_success(monkeypatch):
-    monkeypatch.setattr(vector_service, "_get_gemini_client", lambda: None)
+async def test_generate_embedding_model_success_and_normalizes(monkeypatch):
     model = MagicMock()
     vector = MagicMock()
-    vector.tolist.return_value = [0.123456789, 0.987654321]
+    vector.tolist.return_value = [3.0, 4.0]
     model.encode.return_value = vector
     monkeypatch.setattr(vector_service, "_get_embedding_model", lambda: model)
     result = await generate_embedding("query", allow_fallback=False)
-    assert result == [0.123457, 0.987654]
+    assert result == [0.6, 0.8]
     model.encode.assert_called_once_with("query", convert_to_numpy=True)
 
 
@@ -257,7 +280,6 @@ async def test_generate_embedding_encode_error_strict(monkeypatch):
         def encode(self, text, convert_to_numpy=True):
             raise ValueError("encoding failed")
 
-    monkeypatch.setattr(vector_service, "_get_gemini_client", lambda: None)
     monkeypatch.setattr(vector_service, "_get_embedding_model", lambda: BrokenModel())
     with pytest.raises(RuntimeError, match="failed to encode text"):
         await generate_embedding("query", allow_fallback=False)
@@ -269,42 +291,9 @@ async def test_generate_embedding_encode_error_fallback(monkeypatch):
         def encode(self, text, convert_to_numpy=True):
             raise ValueError("encoding failed")
 
-    monkeypatch.setattr(vector_service, "_get_gemini_client", lambda: None)
     monkeypatch.setattr(vector_service, "_get_embedding_model", lambda: BrokenModel())
     result = await generate_embedding("query", allow_fallback=True)
     assert len(result) == EMBEDDING_DIMENSION
-
-
-@pytest.mark.asyncio
-async def test_generate_embedding_gemini_l2_normalizes(monkeypatch):
-    """Gemini truncated Matryoshka vectors must be L2-normalized before returning."""
-    raw = [0.1] * EMBEDDING_DIMENSION  # norm != 1.0
-    mock_client = MagicMock()
-    mock_client.models.embed_content.return_value = SimpleNamespace(
-        embeddings=[SimpleNamespace(values=raw)]
-    )
-    monkeypatch.setattr(vector_service, "_get_gemini_client", lambda: mock_client)
-
-    result = await generate_embedding("query text", allow_fallback=False)
-    assert len(result) == EMBEDDING_DIMENSION
-    assert pytest.approx(sum(x * x for x in result) ** 0.5, rel=1e-4) == 1.0
-
-
-@pytest.mark.asyncio
-async def test_batch_embeddings_gemini_l2_normalizes(monkeypatch):
-    raw_a = [0.2] * EMBEDDING_DIMENSION
-    raw_b = [0.5] * EMBEDDING_DIMENSION
-    mock_client = MagicMock()
-    mock_client.models.embed_content.return_value = SimpleNamespace(
-        embeddings=[SimpleNamespace(values=raw_a), SimpleNamespace(values=raw_b)]
-    )
-    monkeypatch.setattr(vector_service, "_get_gemini_client", lambda: mock_client)
-
-    result = await vector_service.generate_embeddings_batch(["one", "two"], allow_fallback=False)
-    assert len(result) == 2
-    for vec in result:
-        assert len(vec) == EMBEDDING_DIMENSION
-        assert pytest.approx(sum(x * x for x in vec) ** 0.5, rel=1e-4) == 1.0
 
 
 # generate_embeddings_batch ----------------------------------------------------
@@ -322,20 +311,36 @@ async def test_batch_embeddings_model_success(monkeypatch):
             assert texts == ["one", "two"]
             assert kwargs["convert_to_numpy"] is True
             assert kwargs["show_progress_bar"] is False
-            return [[0.123456789] * EMBEDDING_DIMENSION, [0.987654321] * EMBEDDING_DIMENSION]
+            assert kwargs["batch_size"] == vector_service.settings.EMBEDDING_BATCH_SIZE
+            return [[0.5] * EMBEDDING_DIMENSION, [2.0] * EMBEDDING_DIMENSION]
 
-    monkeypatch.setattr(vector_service, "_get_gemini_client", lambda: None)
     monkeypatch.setattr(vector_service, "_get_embedding_model", lambda: FakeModel())
     result = await vector_service.generate_embeddings_batch(["one", "two"], allow_fallback=False)
     assert len(result) == 2
-    assert len(result[0]) == EMBEDDING_DIMENSION
-    assert result[0][0] == 0.123457
-    assert result[1][0] == 0.987654
+    for vec in result:
+        assert len(vec) == EMBEDDING_DIMENSION
+        assert pytest.approx(sum(x * x for x in vec) ** 0.5, rel=1e-4) == 1.0
+
+
+@pytest.mark.asyncio
+async def test_batch_embeddings_respects_custom_batch_size(monkeypatch):
+    observed_batch_sizes = []
+
+    class FakeModel:
+        def encode(self, texts, batch_size=32, convert_to_numpy=True, show_progress_bar=False):
+            observed_batch_sizes.append(batch_size)
+            return [[0.1] * EMBEDDING_DIMENSION for _ in texts]
+
+    monkeypatch.setattr(vector_service, "_get_embedding_model", lambda: FakeModel())
+    result = await vector_service.generate_embeddings_batch(
+        ["a", "b", "c"], allow_fallback=False, batch_size=8
+    )
+    assert len(result) == 3
+    assert observed_batch_sizes == [8]
 
 
 @pytest.mark.asyncio
 async def test_batch_embeddings_unavailable_fallback(monkeypatch):
-    monkeypatch.setattr(vector_service, "_get_gemini_client", lambda: None)
     monkeypatch.setattr(vector_service, "_get_embedding_model", lambda: None)
     result = await vector_service.generate_embeddings_batch(["one", "two"], allow_fallback=True)
     assert len(result) == 2
@@ -344,7 +349,6 @@ async def test_batch_embeddings_unavailable_fallback(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_batch_embeddings_unavailable_strict(monkeypatch):
-    monkeypatch.setattr(vector_service, "_get_gemini_client", lambda: None)
     monkeypatch.setattr(vector_service, "_get_embedding_model", lambda: None)
     with pytest.raises(RuntimeError, match="unavailable"):
         await vector_service.generate_embeddings_batch(["one"], allow_fallback=False)
@@ -356,7 +360,6 @@ async def test_batch_embeddings_encode_error_strict(monkeypatch):
         def encode(self, texts, **kwargs):
             raise ValueError("batch failure")
 
-    monkeypatch.setattr(vector_service, "_get_gemini_client", lambda: None)
     monkeypatch.setattr(vector_service, "_get_embedding_model", lambda: BrokenModel())
     with pytest.raises(RuntimeError, match="failed to encode batch"):
         await vector_service.generate_embeddings_batch(["one"], allow_fallback=False)
@@ -368,7 +371,6 @@ async def test_batch_embeddings_encode_error_fallback(monkeypatch):
         def encode(self, texts, **kwargs):
             raise ValueError("batch failure")
 
-    monkeypatch.setattr(vector_service, "_get_gemini_client", lambda: None)
     monkeypatch.setattr(vector_service, "_get_embedding_model", lambda: BrokenModel())
     result = await vector_service.generate_embeddings_batch(["one", "two"], allow_fallback=True)
     assert len(result) == 2
@@ -421,39 +423,10 @@ async def test_store_chunks_dimension_mismatch(monkeypatch):
     db.flush.assert_not_awaited()
 
 
-# Matryoshka (384D & 768D) compatibility ------------------------------------
-
-
-@pytest.mark.parametrize("dim", [384, 768])
-def test_matryoshka_gemini_embedding_dimension_and_l2_normalization(dim):
-    """Verify Gemini Matryoshka output_dimensionality handling and L2 normalization for 384D & 768D."""
-    # Simulate a truncated (non-unit-norm) vector as returned by gemini-embedding-001
-    # when output_dimensionality < 3072 (e.g. 384 or 768).
-    raw_full = [((i * 17) % 100 - 50) / 1000.0 for i in range(768)]
-    mock_response = SimpleNamespace(embeddings=[SimpleNamespace(values=raw_full[:dim])])
-    mock_client = MagicMock()
-    mock_client.models.embed_content.return_value = mock_response
-
-    result = mock_client.models.embed_content(
-        model="gemini-embedding-001",
-        contents="test query for academic literature review",
-        config={"output_dimensionality": dim},
-    )
-    vec = result.embeddings[0].values
-    assert len(vec) == dim
-    assert all(isinstance(x, float) for x in vec)
-
-    # L2-normalize after Matryoshka truncation
-    raw_norm = sum(x * x for x in vec) ** 0.5
-    assert raw_norm > 0
-    normalized = [x / raw_norm for x in vec]
-    assert pytest.approx(sum(x * x for x in normalized) ** 0.5, rel=1e-6) == 1.0
-
-
 @pytest.mark.parametrize(("dim", "should_succeed"), [(384, True), (768, False)])
 @pytest.mark.asyncio
-async def test_store_chunks_matryoshka_schema_compatibility(monkeypatch, dim, should_succeed):
-    """384D matches the current Vector(384) column; 768D must fail until schema is migrated."""
+async def test_store_chunks_schema_dimension_compatibility(monkeypatch, dim, should_succeed):
+    """384D matches the Vector(384) column; mismatched dimensions must fail."""
     monkeypatch.setattr(
         vector_service,
         "generate_embeddings_batch",
@@ -471,12 +444,25 @@ async def test_store_chunks_matryoshka_schema_compatibility(monkeypatch, dim, sh
         db.flush.assert_not_awaited()
 
 
+def _mock_scalar_result(items):
+    result = MagicMock()
+    scalars = MagicMock()
+    scalars.all.return_value = items
+    result.scalars.return_value = scalars
+    return result
+
+
 @pytest.mark.asyncio
-async def test_store_chunks_replace_existing(monkeypatch):
+async def test_store_chunks_replace_existing_when_no_prior_chunks(monkeypatch):
     monkeypatch.setattr(
         vector_service, "generate_embeddings_batch", AsyncMock(return_value=[embedding()])
     )
     db = db_mock()
+    db.execute.side_effect = [
+        MagicMock(),  # SELECT paper.id FOR UPDATE
+        _mock_scalar_result([]),  # SELECT existing PaperChunk
+        MagicMock(),  # DELETE PaperChunk
+    ]
     result = await store_paper_chunks(
         db,
         paper_id=55,
@@ -484,8 +470,108 @@ async def test_store_chunks_replace_existing(monkeypatch):
         replace_existing=True,
     )
     assert len(result) == 1
-    assert db.execute.await_count == 2
+    assert db.execute.await_count == 3
     db.flush.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_store_chunks_replace_existing_skips_valid_unchanged_chunks(monkeypatch):
+    batch_mock = AsyncMock(return_value=[embedding()])
+    monkeypatch.setattr(vector_service, "generate_embeddings_batch", batch_mock)
+    existing = PaperChunk(
+        id=10,
+        paper_id=55,
+        chunk_index=0,
+        section_name="Main Body",
+        content="Replacement content.",
+        embedding=embedding(0.25),
+    )
+    db = db_mock()
+    db.execute.side_effect = [
+        MagicMock(),  # SELECT paper.id FOR UPDATE
+        _mock_scalar_result([existing]),  # SELECT existing PaperChunk
+    ]
+    result = await store_paper_chunks(
+        db,
+        paper_id=55,
+        full_text="Replacement content.",
+        replace_existing=True,
+    )
+    assert result == [existing]
+    batch_mock.assert_not_awaited()
+    db.add.assert_not_called()
+    assert db.execute.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_store_chunks_replace_existing_reuses_partial_valid_chunks(monkeypatch):
+    batch_mock = AsyncMock(return_value=[embedding(0.9)])
+    monkeypatch.setattr(vector_service, "generate_embeddings_batch", batch_mock)
+    existing_valid = PaperChunk(
+        id=11,
+        paper_id=55,
+        chunk_index=0,
+        section_name="Abstract",
+        content="Existing abstract.",
+        embedding=embedding(0.25),
+    )
+    existing_missing_emb = PaperChunk(
+        id=12,
+        paper_id=55,
+        chunk_index=1,
+        section_name="Methods",
+        content="New methods.",
+        embedding=None,
+    )
+    db = db_mock()
+    db.execute.side_effect = [
+        MagicMock(),  # SELECT paper.id FOR UPDATE
+        _mock_scalar_result([existing_valid, existing_missing_emb]),
+        MagicMock(),  # DELETE PaperChunk
+    ]
+    result = await store_paper_chunks(
+        db,
+        paper_id=55,
+        sections={"Abstract": "Existing abstract.", "Methods": "New methods."},
+        replace_existing=True,
+    )
+    assert len(result) == 2
+    assert result[0].embedding == embedding(0.25)
+    assert result[1].embedding == embedding(0.9)
+    batch_mock.assert_awaited_once_with(["New methods."], allow_fallback=True)
+
+
+@pytest.mark.asyncio
+async def test_store_chunks_replace_existing_preserves_chunks_on_embed_failure(monkeypatch):
+    monkeypatch.setattr(
+        vector_service,
+        "generate_embeddings_batch",
+        AsyncMock(side_effect=RuntimeError("model crashed")),
+    )
+    existing = PaperChunk(
+        id=10,
+        paper_id=55,
+        chunk_index=0,
+        section_name="Main Body",
+        content="Old content.",
+        embedding=embedding(0.25),
+    )
+    db = db_mock()
+    db.execute.side_effect = [
+        MagicMock(),  # SELECT paper.id FOR UPDATE
+        _mock_scalar_result([existing]),
+    ]
+    with pytest.raises(RuntimeError, match="model crashed"):
+        await store_paper_chunks(
+            db,
+            paper_id=55,
+            full_text="Updated content.",
+            replace_existing=True,
+            allow_fallback=False,
+        )
+    # DELETE must NOT be executed when embedding fails
+    assert db.execute.await_count == 2
+    db.flush.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -612,20 +698,21 @@ async def test_similarity_search_clamps_negative_similarity(monkeypatch):
 
 @pytest.fixture
 async def async_session():
-    """Create database tables and provide an async session for integration tests."""
-    from app.db.base import Base
+    """Provide an uncommitted async session for pgvector integration tests."""
     from app.db.session import engine
     from sqlalchemy import text
 
     try:
-        async with engine.begin() as conn:
-            await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector;"))
-            await conn.run_sync(Base.metadata.create_all)
+        async with engine.connect() as conn:
+            await conn.execute(text("SELECT 1"))
     except Exception as error:
         pytest.skip(f"PostgreSQL database connection unavailable: {error}")
 
     async with AsyncSessionLocal() as session:
-        yield session
+        try:
+            yield session
+        finally:
+            await session.rollback()
 
 
 @pytest.mark.asyncio

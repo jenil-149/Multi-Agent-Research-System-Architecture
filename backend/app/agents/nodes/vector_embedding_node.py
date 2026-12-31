@@ -444,10 +444,11 @@ async def _process_and_store_embeddings(
         )
         total_chunks_stored += len(stored)
 
-    if commit_on_complete:
-        await db.commit()
-    else:
-        await db.flush()
+        if commit_on_complete:
+            # Persist per paper so interrupted ingestion resumes without re-embedding finished papers
+            await db.commit()
+        else:
+            await db.flush()
 
     logger.info(
         "Vector embedding completed: %d total chunks stored for review_id=%s.",
