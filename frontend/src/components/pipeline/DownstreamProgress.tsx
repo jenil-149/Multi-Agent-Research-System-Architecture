@@ -49,7 +49,7 @@ export const DownstreamProgress: React.FC<DownstreamProgressProps> = ({
   const stages = customStages ?? ws.stages ?? DOWNSTREAM_PIPELINE_STAGES;
   const isRunning = customIsRunning ?? ws.isRunning;
   const isCompleted = customIsCompleted || ws.isCompleted;
-  const isFailed = !isCompleted && (ws.status === "FAILED" || Boolean(ws.error));
+  const isFailed = !isCompleted && ws.status === "FAILED";
 
   const [isCollapsed, setIsCollapsed] = useState(isCompleted);
 

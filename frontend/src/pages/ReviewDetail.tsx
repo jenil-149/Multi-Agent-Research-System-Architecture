@@ -222,6 +222,21 @@ const ReviewDetailInner: React.FC = () => {
     }
   };
 
+  // Periodic REST polling fallback while downstream stages are active so updates
+  // and final report rendering never stall if a WebSocket event is missed
+  useEffect(() => {
+    if (!reviewId || isCompleted || isFailed) return;
+
+    const intervalId = window.setInterval(() => {
+      if (isResumingRef.current) return;
+      loadReviewData();
+    }, 2500);
+
+    return () => {
+      window.clearInterval(intervalId);
+    };
+  }, [reviewId, isCompleted, isFailed, loadReviewData]);
+
   // Auto-retry polling if pipeline completed but synthesized_review is not yet available
   useEffect(() => {
     if (!isCompleted || synthesizedReport || retryCount >= 5) return;
@@ -232,7 +247,7 @@ const ReviewDetailInner: React.FC = () => {
       if (!res?.synthesized_review && retryCount + 1 >= 5) {
         setFetchError("Synthesis report is taking longer than expected to persist.");
       }
-    }, 3000);
+    }, 1000);
 
     return () => clearTimeout(timer);
   }, [isCompleted, synthesizedReport, retryCount, loadReviewData]);
