@@ -698,13 +698,15 @@ async def test_similarity_search_clamps_negative_similarity(monkeypatch):
 
 @pytest.fixture
 async def async_session():
-    """Provide an uncommitted async session for pgvector integration tests."""
+    """Ensure tables exist in ephemeral CI DBs and provide a rolled-back session."""
+    from app.db.base import Base
     from app.db.session import engine
     from sqlalchemy import text
 
     try:
-        async with engine.connect() as conn:
-            await conn.execute(text("SELECT 1"))
+        async with engine.begin() as conn:
+            await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector;"))
+            await conn.run_sync(Base.metadata.create_all)
     except Exception as error:
         pytest.skip(f"PostgreSQL database connection unavailable: {error}")
 
