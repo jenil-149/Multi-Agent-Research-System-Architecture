@@ -99,14 +99,18 @@ async def generate_rag_chat_response(
     formatted_contexts = []
 
     for index, chunk in enumerate(contexts, start=1):
-        chunk_block = (
-            f"[Citation Index: {index}]\n"
-            f"Paper ID: {chunk['paper_id']}\n"
-            f"Section: {chunk['section_name']}\n"
-            f"Chunk Index: {chunk['chunk_index']}\n"
-            f"Excerpt: {chunk['content']}"
-        )
-        formatted_contexts.append(chunk_block)
+        meta_lines = [
+            f"[Citation Index: {index}]",
+            f"Paper ID: {chunk['paper_id']}",
+            f"Section: {chunk['section_name']}",
+        ]
+        if chunk.get("subsection_name"):
+            meta_lines.append(f"Subsection: {chunk['subsection_name']}")
+        if chunk.get("page_number") is not None:
+            meta_lines.append(f"Page: {chunk['page_number']}")
+        meta_lines.append(f"Chunk Index: {chunk['chunk_index']}")
+        meta_lines.append(f"Excerpt: {chunk['content']}")
+        formatted_contexts.append("\n".join(meta_lines))
 
     context_text = "\n\n".join(formatted_contexts)
 
@@ -231,14 +235,19 @@ Follow the system instructions and provide citations using the citation indices.
 
         chunk = contexts[index - 1]
 
-        citations.append(
-            {
-                "paper_id": chunk["paper_id"],
-                "section_name": chunk["section_name"],
-                "chunk_index": chunk["chunk_index"],
-                "snippet": chunk["content"][:500],
-            }
-        )
+        snippet_text = str(chunk.get("matched_child_content") or chunk["content"])[:500]
+        citation_entry: Dict[str, Any] = {
+            "paper_id": chunk["paper_id"],
+            "section_name": chunk["section_name"],
+            "chunk_index": chunk["chunk_index"],
+            "snippet": snippet_text,
+        }
+        if chunk.get("subsection_name"):
+            citation_entry["subsection_name"] = chunk["subsection_name"]
+        if chunk.get("page_number") is not None:
+            citation_entry["page_number"] = chunk["page_number"]
+
+        citations.append(citation_entry)
 
     # 9. Return answer and citation metadata
     return {

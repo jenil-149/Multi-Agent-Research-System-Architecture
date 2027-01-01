@@ -65,3 +65,43 @@ def test_orm_models_instantiation():
 
     log = ExecutionLog(agent_name="SearchAgent", message="Search completed")
     assert log.agent_name == "SearchAgent"
+
+
+def test_paper_chunk_hierarchical_columns_and_relationship():
+    """Verify PaperChunk supports hierarchical parent-child metadata and self-relation."""
+    from app.models import PaperChunk
+
+    parent = PaperChunk(
+        paper_id=1,
+        chunk_uid="p1-sec0-p0",
+        chunk_level="parent",
+        chunk_index=0,
+        section_name="Methodology",
+        subsection_name="Model Architecture",
+        page_number=4,
+        token_count=950,
+        chunking_version="v2-hierarchical",
+        content="Full methodology parent context.",
+        embedding=None,
+    )
+    child = PaperChunk(
+        paper_id=1,
+        chunk_uid="p1-sec0-p0-c0",
+        chunk_level="child",
+        chunk_index=0,
+        section_name="Methodology",
+        subsection_name="Model Architecture",
+        page_number=4,
+        token_count=320,
+        chunking_version="v2-hierarchical",
+        content="Child excerpt within parent.",
+        embedding=[0.1] * 384,
+        embedding_model="BAAI/bge-small-en-v1.5",
+        embedding_dimension=384,
+        parent=parent,
+    )
+    assert child.parent is parent
+    assert parent.children == [child]
+    assert parent.embedding is None
+    assert child.page_number == 4
+    assert child.chunking_version == "v2-hierarchical"

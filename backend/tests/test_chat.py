@@ -403,3 +403,50 @@ async def test_chat_service_filters_invalid_citations(monkeypatch):
 
     assert len(result["citations"]) == 1
     assert result["citations"][0]["paper_id"] == 1
+
+
+@pytest.mark.asyncio
+async def test_chat_service_preserves_hierarchical_child_snippet_and_page_metadata(monkeypatch):
+    """Expanded parent contexts should pass full context to LLM while citing matched child snippet + page."""
+    response = SimpleNamespace(
+        text=json.dumps(
+            {
+                "answer": "Randomized trials achieved 94% accuracy on page 4.",
+                "citation_indices": [1],
+            }
+        )
+    )
+    mock_generate = mock_gemini(monkeypatch, responses=[response])
+
+    hierarchical_context = {
+        "paper_id": 7,
+        "section_name": "3. Results",
+        "subsection_name": "3.1 Clinical Benchmarks",
+        "page_number": 4,
+        "chunk_index": 2,
+        "content": "Full 900-token parent section discussing baseline comparisons and randomized trials achieving 94% accuracy.",
+        "matched_child_content": "Randomized trials achieved 94% accuracy across 500 patients.",
+        "expanded_from_parent": True,
+    }
+
+    result = await chat_service.generate_rag_chat_response(
+        question="What accuracy did the randomized trials achieve?",
+        contexts=[hierarchical_context],
+        history=[],
+    )
+
+    prompt_sent = mock_generate.await_args.kwargs["contents"][1]
+    assert "Subsection: 3.1 Clinical Benchmarks" in prompt_sent
+    assert "Page: 4" in prompt_sent
+    assert "Full 900-token parent section" in prompt_sent
+
+    assert result["citations"] == [
+        {
+            "paper_id": 7,
+            "section_name": "3. Results",
+            "subsection_name": "3.1 Clinical Benchmarks",
+            "page_number": 4,
+            "chunk_index": 2,
+            "snippet": "Randomized trials achieved 94% accuracy across 500 patients.",
+        }
+    ]

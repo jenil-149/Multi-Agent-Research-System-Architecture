@@ -1,9 +1,9 @@
 """Agent 06: Vector Chunking and pgvector Embedding Node.
 
 Assignee Task (Issue AI-07):
-- Read extracted_pdf_contents and review_id from AgentState
-- Segment section text into overlapping passages (500 chars, 50 overlap)
-- Generate 384D local embeddings (all-MiniLM-L6-v2)
+- Read extracted_pdf_contents, structured_pdf_contents, and review_id from AgentState
+- Segment document structure into hierarchical parent and child chunks
+- Generate 384D local embeddings (BAAI/bge-small-en-v1.5) for child chunks only
 - Store PaperChunk records in Neon PostgreSQL
 - Return updated state dict with vector_embedding_completed
 """
@@ -16,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.state import AgentState
+from app.core.config import settings
 from app.db.session import AsyncSessionLocal
 from app.models.paper import Paper
 from app.services.vector_service import is_embedding_model_available, store_paper_chunks
@@ -328,6 +329,7 @@ async def _process_and_store_embeddings(
     review_id: Optional[int],
     extracted_pdf_contents: Dict[str, Any],
     approved_papers: List[Dict[str, Any]],
+    structured_pdf_contents: Optional[Dict[str, Any]] = None,
     commit_on_complete: bool = False,
 ) -> Dict[str, Any]:
     """Query scoped papers, resolve identities, chunk text, and persist PaperChunk records."""
@@ -347,10 +349,16 @@ async def _process_and_store_embeddings(
     # and preserve content across multiple sources (e.g. sections and full-text).
     grouped_papers: Dict[int, Dict[str, Any]] = {}
 
-    for paper_key, content in extracted_pdf_contents.items():
+    all_keys = list(
+        dict.fromkeys([*extracted_pdf_contents.keys(), *(structured_pdf_contents or {}).keys()])
+    )
+    for paper_key in all_keys:
+        content = extracted_pdf_contents.get(paper_key)
+        structured_entry = (structured_pdf_contents or {}).get(paper_key)
+        lookup_content = content if content is not None else structured_entry
         paper = _resolve_paper(
             paper_key=paper_key,
-            content=content,
+            content=lookup_content,
             approved_papers=approved_papers,
             arxiv_map=arxiv_map,
             doi_map=doi_map,
@@ -377,9 +385,17 @@ async def _process_and_store_embeddings(
                 "paper": paper,
                 "sections": {},
                 "full_texts": [],
+                "structured_sections": [],
+                "has_page_numbers": False,
             }
 
         group = grouped_papers[paper.id]
+
+        if isinstance(structured_entry, dict) and structured_entry.get("sections"):
+            group["structured_sections"].extend(structured_entry["sections"])
+            group["has_page_numbers"] = group["has_page_numbers"] or bool(
+                structured_entry.get("has_page_numbers")
+            )
 
         for sec_name, sec_text in item_sections.items():
             clean_sec = str(sec_text or "").replace("\x00", "").strip()
@@ -404,15 +420,23 @@ async def _process_and_store_embeddings(
         paper = group["paper"]
         sections = group["sections"]
         full_text = "\n\n".join(group["full_texts"]).strip()
+        structured_doc = (
+            {
+                "sections": group["structured_sections"],
+                "has_page_numbers": group["has_page_numbers"],
+            }
+            if group["structured_sections"]
+            else None
+        )
 
         # Fallback to Paper record attributes if neither sections nor full_text were in extracted content
-        if not sections and not full_text:
+        if not sections and not full_text and not structured_doc:
             if paper.sections and isinstance(paper.sections, dict):
                 sections = {str(k): str(v) for k, v in paper.sections.items() if v}
             elif paper.abstract:
                 sections = {"Abstract": paper.abstract}
 
-        if not sections and not full_text:
+        if not sections and not full_text and not structured_doc:
             logger.warning(
                 "No textual content or sections found for resolved paper id=%s ('%s'). Skipping.",
                 paper.id,
@@ -421,7 +445,7 @@ async def _process_and_store_embeddings(
             continue
 
         # When a paper has both sections and full_text from mixed entries, include distinct
-        # full_text under a dedicated non-colliding section so chunk_paper_sections chunks both.
+        # full_text under a dedicated non-colliding section so both are chunked cleanly.
         if sections and full_text:
             combined_sec = " ".join(sections.values())
             if full_text.strip() not in combined_sec:
@@ -437,12 +461,11 @@ async def _process_and_store_embeddings(
             paper_id=paper.id,
             full_text=full_text,
             sections=sections,
-            chunk_size=500,
-            overlap=50,
-            allow_fallback=False,
+            structured_document=structured_doc,
             replace_existing=True,
         )
-        total_chunks_stored += len(stored)
+        embedded_count = sum(1 for c in stored if c.embedding is not None)
+        total_chunks_stored += embedded_count
 
         if commit_on_complete:
             # Persist per paper so interrupted ingestion resumes without re-embedding finished papers
@@ -451,7 +474,7 @@ async def _process_and_store_embeddings(
             await db.flush()
 
     logger.info(
-        "Vector embedding completed: %d total chunks stored for review_id=%s.",
+        "Vector embedding completed: %d total child chunks indexed for review_id=%s.",
         total_chunks_stored,
         review_id,
     )
@@ -466,23 +489,14 @@ async def vector_embedding_node(
     state: AgentState,
     db: Optional[AsyncSession] = None,
 ) -> Dict[str, Any]:
-    """Segment paper sections, generate 384D embeddings, and persist to pgvector.
-
-    1. Read extracted_pdf_contents and review_id from state.
-    2. Validate extracted content; if empty, return early with 0 chunks stored.
-    3. Ensure sentence-transformers embedding model is available (all-MiniLM-L6-v2, 384D).
-    4. Query database for papers scoped to review_id.
-    5. Resolve each extracted paper key to its actual Paper.id record.
-    6. Chunk sections into 500-char sliding windows with 50-char overlap.
-    7. Generate 384D semantic embeddings and store PaperChunk records linked to Paper.id.
-    8. Return {"current_step": "vector_embedding_completed", "chunks_stored_count": total_chunks}.
-    """
+    """Segment paper structure into parent-child chunks, embed children (384D BGE), and persist."""
     extracted_pdf_contents: Dict[str, Any] = state.get("extracted_pdf_contents") or {}
+    structured_pdf_contents: Dict[str, Any] = state.get("structured_pdf_contents") or {}
     review_id: Optional[int] = state.get("review_id")
     approved_papers: List[Dict[str, Any]] = state.get("approved_papers") or []
 
-    # Fast-return if no extracted contents provided
-    if not extracted_pdf_contents:
+    # Fast-return if no extracted or structured contents provided
+    if not extracted_pdf_contents and not structured_pdf_contents:
         logger.info("No extracted_pdf_contents found in state. Skipping vector chunking.")
         return {
             "current_step": "vector_embedding_completed",
@@ -492,8 +506,8 @@ async def vector_embedding_node(
     # Strict check: verify SentenceTransformers model is available
     if not is_embedding_model_available():
         error_msg = (
-            "SentenceTransformer model ('all-MiniLM-L6-v2') is unavailable. "
-            "Cannot generate 384D semantic vector embeddings."
+            f"SentenceTransformer model ('{settings.EMBEDDING_MODEL}') is unavailable. "
+            f"Cannot generate {settings.EMBEDDING_DIMENSION}D semantic vector embeddings."
         )
         logger.error(error_msg)
         raise RuntimeError(error_msg)
@@ -505,6 +519,7 @@ async def vector_embedding_node(
             review_id=review_id,
             extracted_pdf_contents=extracted_pdf_contents,
             approved_papers=approved_papers,
+            structured_pdf_contents=structured_pdf_contents,
             commit_on_complete=False,
         )
 
@@ -514,5 +529,6 @@ async def vector_embedding_node(
             review_id=review_id,
             extracted_pdf_contents=extracted_pdf_contents,
             approved_papers=approved_papers,
+            structured_pdf_contents=structured_pdf_contents,
             commit_on_complete=True,
         )

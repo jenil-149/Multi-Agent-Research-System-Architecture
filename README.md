@@ -92,7 +92,7 @@ This setup runs Scholaris locally using **your own** Neon PostgreSQL database (`
 | `GEMINI_API_KEY` | **Yes** | Google Gemini API key (primary LLM for RAG chat & agent nodes) |
 | `GEMINI_MODEL` / `GEMINI_FALLBACK_MODELS` | Optional | Defaults to `gemini-2.5-flash` with fallback cascade |
 | `GROQ_API_KEY` | Optional | Groq Cloud fallback for pipeline nodes (note: `chat_service.py` currently uses Gemini only) |
-| `HF_TOKEN` | Optional | Hugging Face read token to speed up `all-MiniLM-L6-v2` downloads |
+| `HF_TOKEN` | Optional | Hugging Face read token to speed up `BAAI/bge-small-en-v1.5` downloads |
 | `JWT_SECRET_KEY` | Optional | Auto-generated and saved to `.jwt.key` if left as placeholder |
 | `REDIS_URL`, `AWS_*`, `GOOGLE_*`, `GITHUB_*`, `LANGCHAIN_*` | Optional | Ignored/graceful fallback for local RAG development |
 

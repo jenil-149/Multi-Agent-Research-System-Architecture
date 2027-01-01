@@ -55,9 +55,8 @@ backend/
 | **AsyncPG** | `>=0.29.0` | Asynchronous PostgreSQL database driver |
 | **PostgreSQL + pgvector** | `pgvector >=0.2.5` | Cloud database storage & vector similarity search |
 | **Redis** | `>=5.0.0` | In-memory cache and real-time Pub/Sub event broker |
-| **LangGraph** | `>=0.2.0` | Multi-agent stateful graph orchestration engine |
-| **LangChain / Google GenAI**| `>=0.3.0` / `>=2.0.0` | Gemini LLM integration (`gemini-3.1-flash-lite`) |
-| **Scikit-Learn** | `>=1.4.0` | TF-IDF relevance scoring fallback |
+| **LangGraph / Google GenAI** | `>=0.2.0` / `>=1.0.0` | Multi-agent state orchestration & Gemini LLM integration |
+| **Sentence Transformers / PyTorch** | `>=2.2.0` / CPU or CUDA | Local 384D embeddings (`BAAI/bge-small-en-v1.5`) without external embedding APIs |
 | **PyPDF / DefusedXML** | `>=5.0.0` / `>=0.7.1` | PDF text parsing and secure XML processing |
 
 ---
@@ -70,7 +69,9 @@ backend/
 | **Async PDF Extractor & Multi-Source Resolver** | [pdf_service.py](../backend/app/services/pdf_service.py) | Multi-source open-access PDF resolution (arXiv, bioRxiv, PubMed Central, Unpaywall, and HTML fallback), AWS S3 read-caching & write-caching, magic bytes validation, section parsing (`Abstract`, `Methods`, `Results`, `Limitations`), and SSRF protection. | `download_and_extract_pdf()`, `get_pdf_from_s3()`, `cache_pdf_to_s3()`, `_download_pdf()`, `_extract_pdf_text()`, `_extract_sections()` |
 | **Multi-Source Academic Search** | [search_service.py](../backend/app/services/search_service.py) | Concurrent paper discovery across ArXiv, PubMed, and Crossref with exponential backoff retry for 429 rate limits and XML parsing. | `search_academic_papers()`, `_search_arxiv()`, `_search_pubmed()`, `_search_crossref()` |
 | **Groq Cloud LLM Service** | [groq_service.py](../backend/app/services/groq_service.py) | Ultra-fast fallback inference using Groq Llama-3.3-70b / Llama-3.1-8b with strict Pydantic JSON schema validation when Gemini quotas or models are unavailable. | `call_groq_structured()`, `_clean_json_string()` |
-| **Vector RAG & Embeddings** | [vector_service.py](../backend/app/services/vector_service.py) | Text passage chunking (500 tokens, 50 overlap), local 384D embedding generation (`all-MiniLM-L6-v2`), `paper_chunks` storage, and `pgvector` similarity search. | `generate_embedding()`, `chunk_text()`, `store_paper_chunks()`, `similarity_search()` |
+| **Local Embedding Provider** | [embedding_provider.py](../backend/app/services/embedding_provider.py) | Thread-safe `LocalEmbeddingProvider` singleton, cache-first Hugging Face loading, CPU/CUDA `auto` device selection, shared `preprocess_text()`, dimension validation, and single-pass L2 normalization. | `get_embedding_provider()`, `LocalEmbeddingProvider`, `preprocess_text()`, `resolve_device()`, `load_sentence_transformer_model()` |
+| **Structure & Hierarchical Chunker** | [document_structure.py](../backend/app/services/document_structure.py), [hierarchical_chunker.py](../backend/app/services/hierarchical_chunker.py) | Parses multi-page academic PDFs into section/subsection trees, atomic tables+captions and equations, and BGE-tokenized parent (`800–1200` tokens) and child (`250–450` tokens) chunks. | `parse_structured_document()`, `chunk_structured_document()` |
+| **Vector RAG & Embeddings** | [vector_service.py](../backend/app/services/vector_service.py) | Versioned hierarchical `PaperChunk` persistence (`parent` unembedded, `child` embedded with BGE), parent-expanded deduplicated `pgvector` cosine search, and legacy `v1-fixed-500` compatibility. | `generate_embedding()`, `generate_embeddings_batch()`, `store_paper_chunks()`, `similarity_search()` |
 
 ### Service Architecture Details
 
@@ -78,7 +79,7 @@ backend/
 - **Universal Multi-Source PDF Resolver**: Resolves full-text streams via PMC ID conversion (PubMed), Unpaywall API (Crossref, Semantic Scholar), and direct preprint URLs (arXiv, bioRxiv), with HTML article body fallback.
 - **Two-Way AWS S3 PDF Caching**: Checks AWS S3 (`papers/{key}.pdf`) before issuing network downloads to conserve bandwidth and prevent rate limiting, and uploads valid PDFs post-extraction.
 - **Search Aggregator**: Executes parallel `asyncio.gather` requests across academic APIs and caches consolidated responses in Redis.
-- **Vector Store**: Handles passage chunking, embedding calculation, and executing SQL `cosine_distance` queries over `paper_chunks`.
+- **Vector Store & Embedding Singleton**: `vector_service.py` delegates model lifecycle and encoding to the shared `LocalEmbeddingProvider` singleton in `embedding_provider.py`, ensuring document ingestion and chat queries use the same model, preprocessing, and L2 normalization while filtering `paper_chunks` by `embedding_model` and `embedding_dimension`.
 
 ---
 
@@ -137,6 +138,14 @@ docker compose down
 | `PROJECT_NAME` | No | `"Multi-Agent Academic Research Assistant"` | FastAPI application title |
 | `API_V1_STR` | No | `"/api/v1"` | API v1 route prefix |
 | `ENVIRONMENT` | No | `"development"` | Active runtime environment |
+| `EMBEDDING_MODEL` | No | `"BAAI/bge-small-en-v1.5"` | Sole supported local SentenceTransformers model |
+| `EMBEDDING_DIMENSION` | No | `384` | Expected embedding vector dimension |
+| `EMBEDDING_DEVICE` | No | `"auto"` | Device selection (`auto` -> `cuda` if available, else `cpu`) |
+| `EMBEDDING_BATCH_SIZE` | No | `32` | Batch size for document chunk encoding |
+| `EMBEDDING_CACHE_DIR` | No | `""` | Optional local cache directory for Hugging Face weights |
+| `EMBEDDING_NORMALIZE` | No | `true` | L2-normalize output vectors |
+| `EMBEDDING_QUERY_PREFIX` | No | `"Represent this sentence for searching relevant passages: "` | BGE query instruction prefix applied only to query embeddings |
+| `HF_TOKEN` | No | `""` | Optional Hugging Face Hub token for model downloads |
 
 ---
 
@@ -225,10 +234,19 @@ erDiagram
     PAPER_CHUNKS {
         int id PK
         int paper_id FK
+        string chunk_uid
+        int parent_chunk_id FK
+        string chunk_level
         int chunk_index
         string section_name
+        string subsection_name
+        int page_number
+        int token_count
+        string chunking_version
         text content
         vector_384 embedding
+        string embedding_model
+        int embedding_dimension
         datetime created_at
     }
 
@@ -251,7 +269,7 @@ erDiagram
 | `users` | `id` (Int) | `email`, `hashed_password` | User identity table for authentication |
 | `literature_reviews` | `id` (Int) | `user_query`, `status`, `synthesized_review` (JSON), `user_id` (FK) | Review session storage |
 | `papers` | `id` (Int) | `title`, `abstract`, `sections` (JSON), `relevance_score`, `is_approved`, `review_id` (FK) | Academic paper metadata & sections |
-| `paper_chunks` | `id` (Int) | `paper_id` (FK), `section_name`, `content`, `embedding` (`Vector(384)`) | `pgvector` passage embeddings |
+| `paper_chunks` | `id` (Int) | `paper_id` (FK), `section_name`, `content`, `embedding` (`Vector(384)`), `embedding_model`, `embedding_dimension` | `pgvector` passage embeddings with model/dimension tracking |
 | `review_logs` | `id` (Int) | `review_id` (FK), `step_number`, `step_name`, `status`, `display_summary`, `payload` (JSON) | Timeline event logs |
 
 ---
@@ -294,12 +312,17 @@ erDiagram
 
 ### Database Initialization & Migration Commands
 
-Database tables and `pgvector` extensions are initialized automatically on FastAPI application startup via [backend/app/main.py](../backend/app/main.py#L25-L30):
+Schema migrations are managed with Alembic (`backend/alembic/versions/`):
+- `0001_initial_schema`: Enables `pgvector` (`CREATE EXTENSION IF NOT EXISTS vector;`) and creates core tables (`users`, `literature_reviews`, `papers`, `paper_chunks`, `review_logs`, `execution_logs`).
+- `0002_chunk_embed_meta`: Non-destructive additive migration adding `embedding_model` (indexed) and `embedding_dimension` to `paper_chunks` while preserving existing 384D embeddings.
+- `0003_hierarchical_chunks`: Non-destructive additive migration adding `chunk_uid`, `parent_chunk_id` (self-referential FK), `chunk_level`, `subsection_name`, `page_number`, `token_count`, and `chunking_version` while preserving existing legacy rows.
 
 ```bash
-# Verify automatic table creation log on startup
-python -c "import asyncio; from app.main import lifespan; print('Lifespan DB Init handles CREATE EXTENSION IF NOT EXISTS vector')"
+# Apply all pending Alembic migrations (runs automatically on container startup)
+cd backend && alembic upgrade head
 ```
+
+In non-production environments, FastAPI lifespan (`backend/app/main.py`) also ensures `CREATE EXTENSION IF NOT EXISTS vector` and `Base.metadata.create_all` for fresh local databases.
 
 ---
 
@@ -307,7 +330,8 @@ python -c "import asyncio; from app.main import lifespan; print('Lifespan DB Ini
 
 | Problem | Cause | Fix |
 | :--- | :--- | :--- |
-| `ModuleNotFoundError: No module named 'sklearn'` | Virtualenv missing newly added dependencies | Run `pip install -r requirements.txt` |
+| `SentenceTransformer` model unavailable (`RuntimeError`) | Model weights missing offline or Hugging Face download blocked | Ensure `BAAI/bge-small-en-v1.5` is cached locally (or set `EMBEDDING_CACHE_DIR` / `HF_TOKEN`) |
+| `Embedding dimension mismatch` (`ValueError`) | Loaded model dimension disagrees with `EMBEDDING_DIMENSION` (`384`) | Keep `EMBEDDING_MODEL=BAAI/bge-small-en-v1.5` and `EMBEDDING_DIMENSION=384` |
 | `asyncpg.Error: password authentication failed` | Invalid credentials in `DATABASE_URL` | Verify Neon DB credentials in `.env` |
 | `TypeError: connect() got unexpected keyword argument 'sslmode'` | `sslmode=require` query param incompatible with asyncpg | Remove `?sslmode=require` query param and pass `connect_args={"ssl": "require"}` |
 
@@ -324,9 +348,9 @@ Before submitting a Pull Request, verify:
 
 ## 15. Open Questions & Code Mismatches
 
-| Topic | Codebase Value | Implementation Plan Value | Action Required |
+| Topic | Codebase Value | Notes | Status |
 | :--- | :--- | :--- | :--- |
-| **Paper Approval Endpoint Path** | `POST /api/v1/reviews/approve` in [backend/app/api/v1/health.py](../backend/app/api/v1/health.py#L76) | `POST /api/v1/reviews/{id}/approve` | **Action Required**: Refactor paper approval route into `backend/app/api/v1/reviews.py`. |
-| **Embedding Vector Dimension** | `Vector(384)` in [backend/app/models/chunk.py](../backend/app/models/chunk.py#L28) | `1536-dimensional vector embeddings` | **Action Required**: Update vector dimension in `PaperChunk` model when updating embedding model. |
-| **Passage Chunk Size** | `chunk_size=1000`, `overlap=200` in [backend/app/services/vector_service.py](../backend/app/services/vector_service.py#L25) | `500-token passages with 50-token overlap` | **Action Required**: Update `vector_service.py` default chunk parameters to 500 tokens. |
-| **Authentication Endpoints** | Model defined in [backend/app/models/user.py](../backend/app/models/user.py) | Full auth flow specification | **Action Required**: Implement login and signup route handlers under `/api/v1/auth`. |
+| **Paper Approval Endpoint Path** | `POST /api/v1/reviews/{review_id}/approve` in [reviews.py](../backend/app/api/v1/reviews.py) | Aligned with REST review routes | **Resolved** |
+| **Embedding Vector Dimension** | `Vector(384)` + `embedding_model` / `embedding_dimension` in [chunk.py](../backend/app/models/chunk.py) | Standardized on 384D `BAAI/bge-small-en-v1.5` | **Resolved** |
+| **Passage Chunk Strategy** | `v2-hierarchical` (`800–1200` parent / `250–450` child tokens) | Preserves `v1-fixed-500` legacy rows via `chunking_version` for evaluation | **Implemented** |
+| **Authentication Endpoints** | Implemented under `/api/v1/auth` in [auth.py](../backend/app/api/v1/auth.py) | JWT signup/login active | **Resolved** |

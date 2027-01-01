@@ -530,3 +530,96 @@ async def test_download_pdf_redirect_ssrf_blocked(monkeypatch) -> None:
 
     with pytest.raises(ValueError, match="SSRF Protection Error"):
         await _download_pdf("https://open-journal.org/paper.pdf")
+
+
+def test_extract_pdf_pages_single_column_preserves_order_and_pages() -> None:
+    """Verify single-column multi-page PDF keeps reading order, wide table, and 1-indexed pages."""
+    from io import BytesIO
+
+    from app.services.pdf_service import _extract_pdf_pages
+    from reportlab.lib.pagesizes import letter
+    from reportlab.pdfgen import canvas
+
+    buf = BytesIO()
+    c = canvas.Canvas(buf, pagesize=letter)
+    c.drawString(50, 750, "Abstract")
+    c.drawString(50, 728, "Single column line one followed by coherent prose.")
+    c.drawString(50, 706, "1. Introduction")
+    c.drawString(50, 684, "Method")
+    c.drawString(160, 684, "Recall@5")
+    c.drawString(260, 684, "MRR")
+    c.drawString(360, 684, "Tokens")
+    c.showPage()
+    c.drawString(50, 750, "2. Conclusion")
+    c.drawString(50, 728, "Final page conclusions.")
+    c.showPage()
+    c.save()
+
+    pages = _extract_pdf_pages(buf.getvalue())
+    assert [p["page_number"] for p in pages] == [1, 2]
+    assert "Single column line one" in pages[0]["text"]
+    assert "Final page conclusions." in pages[1]["text"]
+
+
+def test_extract_pdf_pages_mixed_layout_header_two_col_table_and_footer() -> None:
+    """Verify mixed layout keeps header/title, de-interleaves 2-col bands, and preserves wide tables."""
+    from io import BytesIO
+
+    from app.services.pdf_service import _extract_pdf_pages
+    from reportlab.lib.pagesizes import letter
+    from reportlab.pdfgen import canvas
+
+    buf = BytesIO()
+    c = canvas.Canvas(buf, pagesize=letter)
+    c.drawString(44, 770, "IEEE Journal Header")
+    c.drawString(500, 770, "2026")
+    c.drawString(190, 742, "Mixed Layout Paper Title")
+
+    for i in range(5):
+        y = 708 - i * 16
+        c.drawString(44, y, f"UPPER_LEFT_{i} column prose.")
+        c.drawString(320, y, f"UPPER_RIGHT_{i} column prose.")
+
+    # Mid-page 4-column spanning table
+    for r_idx, row in enumerate([("Method", "R@5", "MRR", "Tok"), ("Hier", "0.98", "0.95", "310")]):
+        y = 600 - r_idx * 16
+        for c_idx, cell in enumerate(row):
+            c.drawString(50 + c_idx * 130, y, cell)
+
+    for i in range(5):
+        y = 540 - i * 16
+        c.drawString(44, y, f"LOWER_LEFT_{i} column prose.")
+        c.drawString(320, y, f"LOWER_RIGHT_{i} column prose.")
+
+    c.drawString(290, 48, "Page 1")
+    c.showPage()
+    c.save()
+
+    pages = _extract_pdf_pages(buf.getvalue())
+    assert len(pages) == 1
+    assert pages[0]["page_number"] == 1
+    txt = pages[0]["text"]
+    assert txt.index("Mixed Layout Paper Title") < txt.index("UPPER_LEFT_0")
+    assert txt.index("UPPER_LEFT_4") < txt.index("UPPER_RIGHT_0")
+    assert txt.index("UPPER_RIGHT_4") < txt.index("Method R@5 MRR Tok")
+    assert txt.index("Hier 0.98 0.95 310") < txt.index("LOWER_LEFT_0")
+    assert txt.index("LOWER_LEFT_4") < txt.index("LOWER_RIGHT_0")
+    assert txt.index("LOWER_RIGHT_4") < txt.index("Page 1")
+
+
+def test_extract_page_text_column_aware_falls_back_on_visitor_error() -> None:
+    """Fallback to page.extract_text() when visitor_text raises an unexpected error."""
+    from unittest.mock import MagicMock
+
+    from app.rag.extraction.pdf_text import extract_page_text_column_aware
+
+    fake_page = MagicMock()
+    fake_page.mediabox.width = 612.0
+
+    def fake_extract(visitor_text=None):
+        if visitor_text is not None:
+            raise RuntimeError("broken stream")
+        return "Fallback single column text."
+
+    fake_page.extract_text.side_effect = fake_extract
+    assert extract_page_text_column_aware(fake_page) == "Fallback single column text."
