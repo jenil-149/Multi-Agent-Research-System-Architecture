@@ -8,10 +8,12 @@ Assignee Task (Issue AI-06):
 """
 
 import asyncio
+import inspect
 import logging
 from typing import Any, Dict, Optional, Tuple
 
 from app.agents.state import AgentState
+from app.services.document_structure import parse_structured_document
 from app.services.pdf_service import (
     _is_safe_pdf_url,
     download_and_extract_pdf,
@@ -80,54 +82,76 @@ async def _get_pdf_url(paper: Dict[str, Any]) -> str:
 
 async def _extract_single_paper(
     paper: Dict[str, Any],
-) -> Tuple[Optional[str], Dict[str, str]]:
-    """Download one paper, cache it to S3 and return (paper_key, sections).
+) -> Tuple[Optional[str], Dict[str, str], Dict[str, Any]]:
+    """Download one paper, cache it to S3 and return (paper_key, sections, structured_doc).
 
     Never raises: any failure falls back to the paper's abstract so the
     pipeline does not halt on paywalls or network drops.
     """
     paper_key = _get_paper_key(paper)
     fallback_sections = {"abstract": paper.get("abstract") or ""}
+    fallback_structured = (
+        parse_structured_document(sections_dict=fallback_sections)
+        if fallback_sections.get("abstract")
+        else {"sections": [], "has_page_numbers": False}
+    )
 
     if not paper_key:
-        return None, fallback_sections
+        return None, fallback_sections, fallback_structured
 
     pdf_url = await _get_pdf_url(paper)
 
     try:
-        data = await download_and_extract_pdf(pdf_url, cache_key=paper_key)
+        fn_sig = inspect.signature(download_and_extract_pdf)
+        if "include_structure" in fn_sig.parameters:
+            data = await download_and_extract_pdf(
+                pdf_url, cache_key=paper_key, include_structure=True
+            )
+        else:
+            data = await download_and_extract_pdf(pdf_url, cache_key=paper_key)
     except Exception as exc:  # noqa: BLE001 - never let one paper halt the pipeline
         logger.warning("PDF extraction failed for '%s': %s", paper_key, exc)
-        return paper_key, fallback_sections
+        return paper_key, fallback_sections, fallback_structured
 
     all_sections = (data or {}).get("sections") or {}
     sections = {name: all_sections[name] for name in STANDARD_SECTIONS if all_sections.get(name)}
 
-    if not sections:
-        return paper_key, fallback_sections
+    structured = (data or {}).get("structured")
+    if not structured or not structured.get("sections"):
+        raw_text = str((data or {}).get("raw_text") or "").strip()
+        if raw_text and raw_text.lower() not in ("full text", "sample raw text"):
+            structured = parse_structured_document(raw_text=raw_text)
+        elif all_sections:
+            structured = parse_structured_document(sections_dict=all_sections)
+        else:
+            structured = fallback_structured
 
-    return paper_key, sections
+    if not sections:
+        return paper_key, fallback_sections, fallback_structured
+
+    return paper_key, sections, structured
 
 
 MAX_CONCURRENT_PAPER_EXTRACTIONS = 2
 
 
 async def pdf_extractor_node(state: AgentState) -> Dict[str, Any]:
-    """Download approved papers and extract section text into dictionary."""
+    """Download approved papers and extract section text and hierarchical structure."""
 
     approved_papers = state.get("approved_papers") or []
     semaphore = asyncio.Semaphore(MAX_CONCURRENT_PAPER_EXTRACTIONS)
 
     async def _bounded_extract(
         paper: Dict[str, Any],
-    ) -> Tuple[Optional[str], Dict[str, str]]:
+    ) -> Tuple[Optional[str], Dict[str, str], Dict[str, Any]]:
         async with semaphore:
             return await _extract_single_paper(paper)
 
     results = await asyncio.gather(*(_bounded_extract(paper) for paper in approved_papers))
 
     extracted_sections: Dict[str, Any] = {}
-    for paper_key, sections in results:
+    structured_docs: Dict[str, Any] = {}
+    for paper_key, sections, structured in results:
         if not paper_key:
             continue
         # Preserve full-text sections if a duplicate paper key fell back to abstract
@@ -138,8 +162,12 @@ async def pdf_extractor_node(state: AgentState) -> Dict[str, Any]:
         ):
             continue
         extracted_sections[paper_key] = sections
+        structured_docs[paper_key] = structured
 
-    return {
+    result: Dict[str, Any] = {
         "extracted_pdf_contents": extracted_sections,
         "current_step": "pdf_extraction_completed",
     }
+    if structured_docs:
+        result["structured_pdf_contents"] = structured_docs
+    return result

@@ -82,3 +82,45 @@ async def test_lifespan_skips_create_all_in_production(monkeypatch: pytest.Monke
         pass
 
     mock_begin.assert_not_called()
+
+
+def test_hierarchical_chunking_defaults_and_validation():
+    """Verify hierarchical chunking config defaults and boundary validation."""
+    cfg = Settings(ENVIRONMENT="development", JWT_SECRET_KEY="a" * 32)
+    assert cfg.CHUNKING_VERSION == "v2-hierarchical"
+    assert cfg.CHUNK_PARENT_MIN_TOKENS == 800
+    assert cfg.CHUNK_PARENT_MAX_TOKENS == 1200
+    assert cfg.CHUNK_CHILD_MIN_TOKENS == 250
+    assert cfg.CHUNK_CHILD_MAX_TOKENS == 450
+    assert cfg.CHUNK_CHILD_OVERLAP_TOKENS == 50
+    assert cfg.CHUNK_INCLUDE_LEGACY_IN_RETRIEVAL is True
+    assert cfg.CHUNK_EXCLUDE_REFERENCES_FROM_EMBEDDING is True
+    assert cfg.RETRIEVAL_MAX_CONTEXT_TOKENS == 2400
+
+    with pytest.raises(ValidationError, match="CHUNK_CHILD_MAX_TOKENS"):
+        Settings(ENVIRONMENT="development", JWT_SECRET_KEY="a" * 32, CHUNK_CHILD_MAX_TOKENS=600)
+
+    with pytest.raises(ValidationError, match="RETRIEVAL_MAX_CONTEXT_TOKENS"):
+        Settings(
+            ENVIRONMENT="development",
+            JWT_SECRET_KEY="a" * 32,
+            RETRIEVAL_MAX_CONTEXT_TOKENS=200,
+        )
+
+    with pytest.raises(ValidationError, match="CHUNK_CHILD_OVERLAP_TOKENS"):
+        Settings(
+            ENVIRONMENT="development",
+            JWT_SECRET_KEY="a" * 32,
+            CHUNK_CHILD_OVERLAP_TOKENS=250,
+        )
+
+    with pytest.raises(ValidationError, match="CHUNK_PARENT_MIN_TOKENS"):
+        Settings(
+            ENVIRONMENT="development",
+            JWT_SECRET_KEY="a" * 32,
+            CHUNK_PARENT_MIN_TOKENS=1000,
+            CHUNK_PARENT_MAX_TOKENS=900,
+        )
+
+    with pytest.raises(ValidationError, match="CHUNKING_VERSION"):
+        Settings(ENVIRONMENT="development", JWT_SECRET_KEY="a" * 32, CHUNKING_VERSION="   ")

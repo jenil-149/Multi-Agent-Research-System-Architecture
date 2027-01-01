@@ -32,6 +32,7 @@ from app.models.log import ReviewLog
 from app.models.paper import Paper
 from app.models.review import LiteratureReview, ReviewStatus
 from app.models.user import User
+from app.rag.retrieval import similarity_search
 from app.schemas.audit import ReviewAuditTimelineResponse, ReviewLogItem
 from app.schemas.chat import ChatRequest, ChatResponse
 from app.schemas.graph import CitationGraphResponse
@@ -46,7 +47,6 @@ from app.services.export_service import (
 )
 from app.services.graph_service import CitationGraphService, GraphSizeLimitExceeded
 from app.services.redis_service import publish_review_event
-from app.services.vector_service import similarity_search
 
 logger = logging.getLogger(__name__)
 

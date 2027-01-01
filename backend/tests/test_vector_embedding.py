@@ -97,6 +97,7 @@ class MockAsyncSession:
         self.flushed = False
         self.committed = False
         self.with_for_update_called = False
+        self._next_chunk_id = 1
 
     async def execute(self, stmt):
         self.executed_stmts.append(stmt)
@@ -126,6 +127,10 @@ class MockAsyncSession:
             self.added_chunks.append(obj)
 
     async def flush(self):
+        for chunk in self.added_chunks:
+            if chunk.id is None:
+                chunk.id = self._next_chunk_id
+                self._next_chunk_id += 1
         self.flushed = True
 
     async def commit(self):
@@ -478,13 +483,13 @@ async def test_sequential_retry_idempotent():
         },
     }
 
-    # Run 1
+    # Run 1 (1 parent unembedded + 1 child embedded)
     res1 = await vector_embedding_node(state, db=mock_db)
     assert res1["chunks_stored_count"] == 1
-    assert len(mock_db.added_chunks) == 1
+    assert len(mock_db.added_chunks) == 2
 
-    # Simulate persisted PaperChunk returned on retry SELECT
-    persisted_chunk = mock_db.added_chunks[0]
+    # Simulate persisted PaperChunk rows returned on retry SELECT
+    persisted_chunks = list(mock_db.added_chunks)
     mock_db.added_chunks.clear()
 
     async def execute_with_existing_chunks(stmt):
@@ -492,7 +497,7 @@ async def test_sequential_retry_idempotent():
         stmt_str = str(stmt).lower()
         if "with_for_update" in stmt_str or "for update" in stmt_str:
             mock_db.with_for_update_called = True
-        items = [persisted_chunk] if "paper_chunks" in stmt_str and "select" in stmt_str else [p]
+        items = persisted_chunks if "paper_chunks" in stmt_str and "select" in stmt_str else [p]
 
         class _Res:
             def scalars(self):
@@ -551,7 +556,7 @@ async def test_empty_extracted_pdf_contents_returns_zero():
 
 @pytest.mark.asyncio
 async def test_embedding_dimensions_exactly_384():
-    """Verify all persisted chunks have embeddings with exactly 384 dimensions."""
+    """Verify parent chunks remain unembedded and child chunks have 384D embeddings."""
     db_paper = Paper(id=99, title="Dimension Test", arxiv_id="2401.99999", review_id=12)
     mock_db = MockAsyncSession(papers=[db_paper])
 
@@ -564,9 +569,81 @@ async def test_embedding_dimensions_exactly_384():
 
     result = await vector_embedding_node(state, db=mock_db)
     assert result["chunks_stored_count"] == 1
-    chunk = mock_db.added_chunks[0]
-    assert len(chunk.embedding) == EMBEDDING_DIMENSION
-    assert len(chunk.embedding) == 384
+    parents = [c for c in mock_db.added_chunks if c.chunk_level == "parent"]
+    children = [c for c in mock_db.added_chunks if c.chunk_level == "child"]
+    assert len(parents) == 1
+    assert len(children) == 1
+    assert parents[0].embedding is None
+    assert children[0].parent_chunk_id == parents[0].id
+    assert len(children[0].embedding) == EMBEDDING_DIMENSION
+    assert len(children[0].embedding) == 384
+    assert children[0].chunking_version == "v2-hierarchical"
+
+
+@pytest.mark.asyncio
+async def test_vector_embedding_node_forwards_structured_pdf_metadata():
+    """Verify structured_pdf_contents preserves page numbers, subsections, and excludes refs."""
+    db_paper = Paper(id=105, title="Structured Paper", arxiv_id="2402.00105", review_id=15)
+    mock_db = MockAsyncSession(papers=[db_paper])
+
+    state: AgentState = {
+        "review_id": 15,
+        "extracted_pdf_contents": {"2402.00105": {"methods": "We train BGE-small embeddings."}},
+        "structured_pdf_contents": {
+            "2402.00105": {
+                "has_page_numbers": True,
+                "sections": [
+                    {
+                        "section_name": "2. Methodology",
+                        "canonical_name": "methods",
+                        "is_reference": False,
+                        "page_start": 3,
+                        "subsections": [
+                            {
+                                "name": "2.1 Training Setup",
+                                "page_start": 3,
+                                "blocks": [
+                                    {
+                                        "block_type": "paragraph",
+                                        "text": "We train BGE-small embeddings on scientific passages.",
+                                        "page_number": 3,
+                                    }
+                                ],
+                            }
+                        ],
+                    },
+                    {
+                        "section_name": "References",
+                        "canonical_name": "references",
+                        "is_reference": True,
+                        "page_start": 9,
+                        "subsections": [
+                            {
+                                "name": None,
+                                "page_start": 9,
+                                "blocks": [
+                                    {
+                                        "block_type": "bibliography",
+                                        "text": "[1] Excluded reference entry.",
+                                        "page_number": 9,
+                                    }
+                                ],
+                            }
+                        ],
+                    },
+                ],
+            }
+        },
+    }
+
+    result = await vector_embedding_node(state, db=mock_db)
+    assert result["chunks_stored_count"] == 1
+    children = [c for c in mock_db.added_chunks if c.chunk_level == "child"]
+    assert len(children) == 1
+    assert children[0].section_name == "2. Methodology"
+    assert children[0].subsection_name == "2.1 Training Setup"
+    assert children[0].page_number == 3
+    assert "Excluded reference entry" not in children[0].content
 
 
 def test_normalization_helpers():
@@ -711,20 +788,26 @@ def test_normalize_identifier_preserves_doi_suffix_with_pdf():
 
 @pytest.mark.asyncio
 async def test_real_sentence_transformer_integration():
-    """Integration test verifying real all-MiniLM-L6-v2 singleton inference & query/doc consistency."""
+    """Integration test verifying real BAAI/bge-small-en-v1.5 inference & asymmetric query prefix."""
     pytest.importorskip("sentence_transformers")
     import app.services.vector_service as vs
+    from app.services.embedding_provider import reset_embedding_provider
 
-    vs._ST_MODEL = None
+    reset_embedding_provider()
     assert vs.is_embedding_model_available() is True
 
     text = "Real sentence-transformers integration test sentence."
-    query_vec = await vs.generate_embedding(text, allow_fallback=False)
-    doc_vecs = await vs.generate_embeddings_batch([text], allow_fallback=False)
+    query_vec = await vs.generate_embedding(text)
+    query_vec_repeat = await vs.generate_embedding(text)
+    doc_vecs = await vs.generate_embeddings_batch([text])
 
     assert len(query_vec) == 384
     assert len(doc_vecs) == 1
     assert len(doc_vecs[0]) == 384
-    assert query_vec == doc_vecs[0]
+    assert query_vec == query_vec_repeat
+    # BGE applies the retrieval instruction prefix only to queries, not document passages
+    assert query_vec != doc_vecs[0]
     norm = sum(x * x for x in query_vec) ** 0.5
+    doc_norm = sum(x * x for x in doc_vecs[0]) ** 0.5
     assert pytest.approx(norm, rel=1e-3) == 1.0
+    assert pytest.approx(doc_norm, rel=1e-3) == 1.0

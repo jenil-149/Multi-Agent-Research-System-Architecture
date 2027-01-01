@@ -103,12 +103,37 @@ class Settings(BaseSettings):
     # Hugging Face Hub (Authenticated weights download & high rate limits)
     HF_TOKEN: str = os.getenv("HF_TOKEN", "")
 
-    # Local Embedding Configuration (SentenceTransformers)
-    EMBEDDING_PROVIDER: str = os.getenv("EMBEDDING_PROVIDER", "local")
-    EMBEDDING_MODEL: str = os.getenv("EMBEDDING_MODEL", "all-MiniLM-L6-v2")
+    # Local Embedding Configuration (SentenceTransformers - BAAI/bge-small-en-v1.5 only)
+    EMBEDDING_MODEL: str = os.getenv("EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5")
     EMBEDDING_DIMENSION: int = int(os.getenv("EMBEDDING_DIMENSION", "384"))
     EMBEDDING_DEVICE: str = os.getenv("EMBEDDING_DEVICE", "auto")
     EMBEDDING_BATCH_SIZE: int = int(os.getenv("EMBEDDING_BATCH_SIZE", "32"))
+    EMBEDDING_CACHE_DIR: str = os.getenv("EMBEDDING_CACHE_DIR", "")
+    EMBEDDING_NORMALIZE: bool = os.getenv("EMBEDDING_NORMALIZE", "true").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+    EMBEDDING_QUERY_PREFIX: str = os.getenv(
+        "EMBEDDING_QUERY_PREFIX",
+        "Represent this sentence for searching relevant passages: ",
+    )
+
+    # Hierarchical Document Chunking Configuration
+    CHUNKING_VERSION: str = os.getenv("CHUNKING_VERSION", "v2-hierarchical")
+    CHUNK_PARENT_MIN_TOKENS: int = int(os.getenv("CHUNK_PARENT_MIN_TOKENS", "800"))
+    CHUNK_PARENT_MAX_TOKENS: int = int(os.getenv("CHUNK_PARENT_MAX_TOKENS", "1200"))
+    CHUNK_CHILD_MIN_TOKENS: int = int(os.getenv("CHUNK_CHILD_MIN_TOKENS", "250"))
+    CHUNK_CHILD_MAX_TOKENS: int = int(os.getenv("CHUNK_CHILD_MAX_TOKENS", "450"))
+    CHUNK_CHILD_OVERLAP_TOKENS: int = int(os.getenv("CHUNK_CHILD_OVERLAP_TOKENS", "50"))
+    CHUNK_INCLUDE_LEGACY_IN_RETRIEVAL: bool = os.getenv(
+        "CHUNK_INCLUDE_LEGACY_IN_RETRIEVAL", "true"
+    ).strip().lower() in {"1", "true", "yes", "on"}
+    CHUNK_EXCLUDE_REFERENCES_FROM_EMBEDDING: bool = os.getenv(
+        "CHUNK_EXCLUDE_REFERENCES_FROM_EMBEDDING", "true"
+    ).strip().lower() in {"1", "true", "yes", "on"}
+    RETRIEVAL_MAX_CONTEXT_TOKENS: int = int(os.getenv("RETRIEVAL_MAX_CONTEXT_TOKENS", "2400"))
 
     # Groq Cloud Fallback LLM
     GROQ_API_KEY: str = os.getenv("GROQ_API_KEY", "")
@@ -149,6 +174,60 @@ class Settings(BaseSettings):
             self.JWT_SECRET_KEY = _get_or_persist_jwt_secret()
         else:
             self.JWT_SECRET_KEY = secret
+
+        model = (self.EMBEDDING_MODEL or "").strip()
+        if model != "BAAI/bge-small-en-v1.5":
+            raise ValueError(
+                f"Unsupported EMBEDDING_MODEL '{model}'. "
+                "Only 'BAAI/bge-small-en-v1.5' is supported."
+            )
+        self.EMBEDDING_MODEL = model
+
+        if int(self.EMBEDDING_DIMENSION) != 384:
+            raise ValueError(
+                f"Unsupported EMBEDDING_DIMENSION '{self.EMBEDDING_DIMENSION}'. "
+                "Only 384-dimensional embeddings are supported for BAAI/bge-small-en-v1.5."
+            )
+
+        if not (self.EMBEDDING_QUERY_PREFIX or "").strip():
+            self.EMBEDDING_QUERY_PREFIX = (
+                "Represent this sentence for searching relevant passages: "
+            )
+
+        chunk_version = (self.CHUNKING_VERSION or "").strip()
+        if not chunk_version or len(chunk_version) > 50:
+            raise ValueError("CHUNKING_VERSION must be a non-empty string up to 50 characters.")
+        self.CHUNKING_VERSION = chunk_version
+
+        if (
+            self.CHUNK_PARENT_MIN_TOKENS <= 0
+            or self.CHUNK_PARENT_MAX_TOKENS < self.CHUNK_PARENT_MIN_TOKENS
+        ):
+            raise ValueError(
+                "CHUNK_PARENT_MIN_TOKENS must be positive and <= CHUNK_PARENT_MAX_TOKENS."
+            )
+        if (
+            self.CHUNK_CHILD_MIN_TOKENS <= 0
+            or self.CHUNK_CHILD_MAX_TOKENS < self.CHUNK_CHILD_MIN_TOKENS
+            or self.CHUNK_CHILD_MAX_TOKENS > 512
+        ):
+            raise ValueError(
+                "CHUNK_CHILD_MIN_TOKENS must be positive and <= CHUNK_CHILD_MAX_TOKENS <= 512 "
+                "(BGE-small-en-v1.5 context limit)."
+            )
+        if (
+            self.CHUNK_CHILD_OVERLAP_TOKENS < 0
+            or self.CHUNK_CHILD_OVERLAP_TOKENS >= self.CHUNK_CHILD_MIN_TOKENS
+        ):
+            raise ValueError(
+                "CHUNK_CHILD_OVERLAP_TOKENS must be >= 0 and < CHUNK_CHILD_MIN_TOKENS."
+            )
+        if self.CHUNK_CHILD_MAX_TOKENS > self.CHUNK_PARENT_MAX_TOKENS:
+            raise ValueError("CHUNK_CHILD_MAX_TOKENS cannot exceed CHUNK_PARENT_MAX_TOKENS.")
+        if self.RETRIEVAL_MAX_CONTEXT_TOKENS < self.CHUNK_CHILD_MAX_TOKENS:
+            raise ValueError("RETRIEVAL_MAX_CONTEXT_TOKENS must be >= CHUNK_CHILD_MAX_TOKENS.")
+        if self.RETRIEVAL_MAX_CONTEXT_TOKENS < self.CHUNK_CHILD_MAX_TOKENS:
+            raise ValueError("RETRIEVAL_MAX_CONTEXT_TOKENS must be >= CHUNK_CHILD_MAX_TOKENS.")
         return self
 
     @property

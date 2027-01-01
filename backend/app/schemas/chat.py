@@ -18,6 +18,8 @@ class CitationSource(BaseModel):
     paper_id: int
     title: Optional[str] = None
     section_name: str
+    subsection_name: Optional[str] = None
+    page_number: Optional[int] = None
     chunk_index: int
     snippet: str
 

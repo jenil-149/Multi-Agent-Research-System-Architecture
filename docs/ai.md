@@ -46,11 +46,10 @@ backend/app/
 
 | Purpose | Model Identifier | Provider | Config Location |
 | :--- | :--- | :--- | :--- |
-| **LLM Reasoning & Synthesis** | `gemini-3.1-flash-lite` | Google Gemini AI Studio | [backend/app/core/config.py](../backend/app/core/config.py#L21) |
-| **LLM Quota Fallback Cascade** | `llama-3.3-70b-versatile` / `llama-3.1-8b-instant` | Groq Cloud | [backend/app/services/groq_service.py](../backend/app/services/groq_service.py) |
-| **Abstract Relevance Screening** | `gemini-3.1-flash-lite` | Google Gemini AI Studio | [backend/app/agents/nodes/screening_node.py](../backend/app/agents/nodes/screening_node.py#L12) |
-| **Vector Passage Embeddings** | `all-MiniLM-L6-v2` (384D) | HuggingFace (`sentence-transformers`) | [backend/app/services/vector_service.py](../backend/app/services/vector_service.py#L27) |
-| **TF-IDF Fallback Scoring** | Scikit-Learn TF-IDF | Local CPU Runtime | [backend/app/services/vector_service.py](../backend/app/services/vector_service.py#L127) |
+| **LLM Reasoning & Synthesis** | `gemini-3.1-flash-lite` (configurable via `GEMINI_MODEL`) | Google Gemini AI Studio | [backend/app/core/config.py](../backend/app/core/config.py) |
+| **LLM Quota Fallback Cascade** | `qwen/qwen3.8-27b` / `openai/gpt-oss-120b` (via `GROQ_MODEL`) | Groq Cloud | [backend/app/services/groq_service.py](../backend/app/services/groq_service.py) |
+| **Abstract Relevance Screening** | `gemini-3.1-flash-lite` (with Groq fallback) | Google Gemini AI Studio | [backend/app/agents/nodes/screening_node.py](../backend/app/agents/nodes/screening_node.py) |
+| **Vector Passage & Query Embeddings** | `BAAI/bge-small-en-v1.5` (`384D`) | Local SentenceTransformers (`LocalEmbeddingProvider`) | [backend/app/services/embedding_provider.py](../backend/app/services/embedding_provider.py) |
 
 ---
 
@@ -99,6 +98,14 @@ docker compose exec backend pytest backend/tests/test_agents.py -v
 | `GEMINI_API_KEY` | **Yes** | None | Google AI Studio key for LLM generation & JSON structured output |
 | `DATABASE_URL` | **Yes** | None | PostgreSQL connection string with `pgvector` extension enabled |
 | `REDIS_URL` | **Yes** | None | Redis connection string for real-time WebSocket event streaming |
+| `EMBEDDING_MODEL` | No | `BAAI/bge-small-en-v1.5` | Sole supported SentenceTransformers model (`384D`) |
+| `EMBEDDING_DIMENSION` | No | `384` | Expected vector dimension validated on model load and inference |
+| `EMBEDDING_DEVICE` | No | `auto` | Inference device (`auto` selects `cuda` if available, else `cpu`) |
+| `EMBEDDING_BATCH_SIZE` | No | `32` | Batch size for document chunk encoding |
+| `EMBEDDING_CACHE_DIR` | No | `""` | Optional local cache directory for Hugging Face weights |
+| `EMBEDDING_NORMALIZE` | No | `true` | L2-normalize all query and document embeddings |
+| `EMBEDDING_QUERY_PREFIX` | No | `"Represent this sentence for searching relevant passages: "` | BGE query instruction prefix applied only to query embeddings |
+| `HF_TOKEN` | No | `""` | Optional Hugging Face read token for weight downloads |
 
 ---
 
@@ -150,8 +157,8 @@ flowchart TD
 | **02** | **Multi-Source Discovery** | `search_queries`, `target_domains` | `discovered_papers` | Fetches papers across ArXiv, PubMed, and Crossref |
 | **03** | **Screening & Full-Text Gatekeeper**| `discovered_papers`, `user_query` | `screened_papers` | Scores abstracts ($\ge 0.6$) via Gemini LLM and filters out paywalled abstract-only papers |
 | **04** | **Human Approval Interrupt** | `screened_papers` | `approved_papers`, `user_decision` | Pauses graph for user paper selection on frontend (100% full-text guaranteed) |
-| **05** | **Multi-Source PDF Extractor** | `approved_papers` | `extracted_pdf_contents` | Resolves arXiv, PMC, bioRxiv, Unpaywall & OA HTML, caches to S3, parses sections |
-| **06** | **`pgvector` RAG Agent** | `extracted_pdf_contents` | `PaperChunk` DB records | Chunks passages (500 tokens) and generates 384D embeddings |
+| **05** | **Multi-Source PDF Extractor** | `approved_papers` | `extracted_pdf_contents`, `structured_pdf_contents` | Resolves arXiv, PMC, bioRxiv, Unpaywall & OA HTML, caches to S3, parses canonical sections and full page/subsection/table/equation structure |
+| **06** | **`pgvector` RAG Agent** | `extracted_pdf_contents`, `structured_pdf_contents` | `PaperChunk` DB records | Generates hierarchical parent (`800-1200` tokens, unembedded) and child (`250-450` tokens, 50 overlap) chunks and embeds child chunks with `BAAI/bge-small-en-v1.5` (384D) |
 | **07** | **Gap Analysis Agent** | `approved_papers`, `PaperChunk` | `methodology_matrix`, `gaps` | Maps experimental paradigms & isolates research gaps |
 | **08** | **Anti-Hallucination Verifier** | Generated citations | `verified_references` | Cross-checks references against real DOIs/PMIDs/ArXiv IDs |
 | **09** | **Synthesis Report Agent** | `verified_references`, RAG contexts | `synthesized_review` | Synthesizes Pydantic structured review JSON payload |
@@ -172,6 +179,7 @@ Defined in [backend/app/agents/state.py](../backend/app/agents/state.py#L7-L21):
 | `approved_papers` | `List[dict]` | Agent 4 (Human) | Papers selected by user for full synthesis |
 | `user_decision` | `str` | Agent 4 (Human) | Decision flag: `"continue"` or `"find_more"` |
 | `extracted_pdf_contents`| `Dict[str, Any]` | Agent 5 | Parsed section dictionary per approved paper |
+| `structured_pdf_contents`| `Dict[str, Any]` | Agent 5 | Page-aware section/subsection/block hierarchy per approved paper |
 | `verified_references` | `List[dict]` | Agent 8 | Validated reference objects with canonical URLs |
 | `synthesized_review` | `Dict[str, Any]` | Agent 9 | Final structured literature review document |
 | `current_step` | `str` | Orchestrator | Current active node name for progress tracking |
@@ -230,14 +238,49 @@ flowchart TD
 
 ## 9. RAG Engine & pgvector Retrieval
 
-| Parameter | Code Base Value | Implementation Plan Value | Description |
+Scholaris runs a **100% local, zero-external-API embedding pipeline** shared between paper ingestion (`vector_embedding_node` -> `store_paper_chunks`) and RAG chat (`reviews.py` -> `similarity_search`).
+
+```mermaid
+flowchart LR
+    Ingest["Agent 05/06<br>Structured Sections, Pages, Tables, Equations"] --> Chunk["hierarchical_chunker.py<br>Parents: 800-1200 tok (unembedded)<br>Children: 250-450 tok / 50 overlap"]
+    Query["RAG Chat Question"] --> QueryPrep["LocalEmbeddingProvider<br>preprocess_text + query prefix"]
+    Chunk -->|"Child chunks only"| Provider["Shared LocalEmbeddingProvider Singleton<br>BAAI/bge-small-en-v1.5 (384D)<br>CPU/CUDA auto | local HF cache"]
+    QueryPrep --> Provider
+    Provider -->|"L2-normalized 384D + dim check"| DB[("Neon PostgreSQL + pgvector<br>paper_chunks<br>parent_chunk_id | chunk_level | page_number")]
+    DB -->|"child cosine_distance + deduplicated parent lookup"| Chat["chat_service.py<br>Gemini / Groq Grounded Answer + Child Snippet"]
+```
+
+### 9.1 Current RAG Parameters & Configuration
+
+| Parameter | Active Implementation Value | Source | Description |
 | :--- | :--- | :--- | :--- |
-| **Embedding Model** | `all-MiniLM-L6-v2` | OpenAI / Gemini Embedding | Free local sentence-transformers model |
-| **Vector Dimension** | `384` | `1536` | Dimension stored in `pgvector` column |
-| **Passage Chunk Size** | `500` characters | `500` tokens | Window length for passage segmentation |
-| **Chunk Overlap** | `50` characters | `50` tokens | Sliding overlap between adjacent chunks |
-| **Similarity Metric** | Cosine Distance | Cosine Distance | Measured via `embedding.cosine_distance()` |
-| **Top K Retrieval** | `5` passages | `5-10` passages | Chunks retrieved per RAG prompt query |
+| **Embedding Model** | `BAAI/bge-small-en-v1.5` (sole supported model) | [config.py](../backend/app/core/config.py) | Local `sentence-transformers` model; zero external embedding API dependency |
+| **Vector Dimension** | `384` | [chunk.py](../backend/app/models/chunk.py) | `Vector(384)` column in `paper_chunks`, validated at load and inference |
+| **Device Selection** | `auto` (`cuda` if available, else `cpu`) | [embedding_provider.py](../backend/app/services/embedding_provider.py) | Automatic PyTorch CUDA detection with CPU fallback |
+| **Batch Size** | `32` (`EMBEDDING_BATCH_SIZE`) | [embedding_provider.py](../backend/app/services/embedding_provider.py) | Batched encoding for paper chunks |
+| **Normalization** | L2 unit norm (`EMBEDDING_NORMALIZE=true`) | [embedding_provider.py](../backend/app/services/embedding_provider.py) | Single-pass L2 normalization + finiteness check |
+| **Failure Policy** | Strict fail-fast (no fallback vectors) | [vector_service.py](../backend/app/services/vector_service.py) | Raises when model is unavailable instead of returning pseudo-vectors |
+| **Chunking Strategy** | `v2-hierarchical` (`CHUNKING_VERSION`) | [hierarchical_chunker.py](../backend/app/services/hierarchical_chunker.py) | Structure-aware parent (`800–1200` tokens) and child (`250–450` tokens, `50` overlap) chunking measured with BGE's tokenizer |
+| **Parent-Expanded Retrieval** | Enabled (`expand_parents=True`) | [vector_service.py](../backend/app/services/vector_service.py) | Searches embedded child chunks, deduplicates shared parents, preserves child `snippet` and `page_number` |
+| **Similarity Metric** | Cosine Distance (`cosine_distance`) | [vector_service.py](../backend/app/services/vector_service.py) | `1 - cosine_distance` clamped to `[0.0, 1.0]` |
+| **Top K Retrieval** | `4` in RAG chat (`5` default in `similarity_search`) | [reviews.py](../backend/app/api/v1/reviews.py) | Top matching chunks passed to `generate_rag_chat_response()` |
+
+### 9.2 Local Singleton Lifecycle & Caching
+
+*   **Single Process-Wide Model Instance**: [vector_service.py](../backend/app/services/vector_service.py) delegates model loading and encoding to `get_embedding_provider()` in [embedding_provider.py](../backend/app/services/embedding_provider.py). Both ingestion and chat retrieval reuse the same `SentenceTransformer` instance, avoiding duplicate RAM allocation.
+*   **Cache-First Weight Loading**: `load_sentence_transformer_model()` first tries `local_files_only=True` against the local Hugging Face cache (or `EMBEDDING_CACHE_DIR` when set) and downloads from Hugging Face Hub only on cache miss.
+*   **Shared Preprocessing & Validation**: `preprocess_text()` strips `\x00` bytes and collapses irregular whitespace identically across query and document inputs, rejecting empty, whitespace-only, or non-string inputs with `EmbeddingValidationError` (`ValueError`).
+*   **Asymmetric BGE Query Prefixing**: `format_query_text()` prepends `"Represent this sentence for searching relevant passages: "` strictly to retrieval query embeddings, leaving document chunk embeddings unprefixed.
+
+### 9.3 Model Tracking & Re-Embedding Migration (`BAAI/bge-small-en-v1.5`)
+
+*   **Row-Level Tracking**: `paper_chunks` records `embedding_model` (`VARCHAR(150)`, indexed) and `embedding_dimension` (`INTEGER`) via additive Alembic migration [0002_add_chunk_embedding_metadata.py](../backend/alembic/versions/0002_add_chunk_embedding_metadata.py).
+*   **Strict BGE-Only Isolation**:
+    *   `store_paper_chunks(..., replace_existing=True)` reuses existing chunk embeddings **only** when content, `embedding_dimension` (`384`), and `embedding_model` (`BAAI/bge-small-en-v1.5`) all match.
+    *   `similarity_search()` filters strictly in SQL for `embedding_model == 'BAAI/bge-small-en-v1.5'` and `embedding_dimension == 384`, excluding legacy un-migrated rows and raising `ValueError` if mismatched rows are encountered.
+*   **Backfill / Regeneration**: Run `PYTHONPATH=. python scripts/regenerate_bge_embeddings.py` (from `backend/`) to regenerate all existing `paper_chunks` document embeddings with `BAAI/bge-small-en-v1.5` before retrieval.
+
+*(Design rationale documented in [docs/designs/rag-embedding-improvements.md](designs/rag-embedding-improvements.md).)*
 
 ---
 
@@ -267,10 +310,10 @@ Agent 9 emits a structured JSON object validated via Pydantic:
 
 ## 12. Evaluation, Cost, Latency & Model Swapping
 
-- **Cost**: `all-MiniLM-L6-v2` local embeddings cost \$0.00. Gemini 3.1 Flash Lite offers sub-cent execution cost per review run.
+- **Cost**: `BAAI/bge-small-en-v1.5` local embeddings cost \$0.00. Gemini / Groq fallback models handle LLM reasoning.
 - **Latency**: Sub-30s graph completion with sub-5ms WebSocket checkpoint pushes via Redis.
-- **How to Swap LLM Model**: Update default `model_name` parameter in `ChatGoogleGenerativeAI(model="gemini-3.1-flash-lite")`.
-- **How to Swap Embedding Model**: Modify `_ST_MODEL` in [backend/app/services/vector_service.py](../backend/app/services/vector_service.py#L27) and update `EMBEDDING_DIMENSION` in [backend/app/models/chunk.py](../backend/app/models/chunk.py#L28).
+- **How to Swap LLM Model**: Update `GEMINI_MODEL` / `GEMINI_FALLBACK_MODELS` (or `GROQ_MODEL`) in `.env` / [backend/app/core/config.py](../backend/app/core/config.py).
+- **Embedding Model**: Locked to `BAAI/bge-small-en-v1.5` (`384D`). Run `backend/scripts/regenerate_bge_embeddings.py` if backfilling legacy rows.
 
 ---
 
@@ -280,7 +323,7 @@ Agent 9 emits a structured JSON object validated via Pydantic:
 | :--- | :--- | :--- |
 | `SentenceTransformer download timeout` | Firewall/network blocking HuggingFace Hub | Set `HF_HUB_ENABLE_HF_TRANSFER=0` or pre-download model |
 | `ResourceExhausted 429` | Gemini API rate limit exceeded | Add backoff retries or switch to secondary Gemini API key |
-| `Vector dimension mismatch (384 vs 1536)` | Model change without database migration | Drop and recreate `paper_chunks` table after changing vector size |
+| `Vector dimension mismatch` | Loaded SentenceTransformer model outputs a dimension other than `384` | Keep `EMBEDDING_MODEL=BAAI/bge-small-en-v1.5` and `EMBEDDING_DIMENSION=384` |
 | `PydanticValidationError in Agent 9` | LLM JSON output missing required keys | Enforce strict Pydantic JSON Mode in Gemini LLM client |
 
 ---
@@ -296,8 +339,8 @@ Agent 9 emits a structured JSON object validated via Pydantic:
 
 ## 15. Open Questions & Code Mismatches
 
-| Topic | Codebase Value | Implementation Plan Value | Action Required |
+| Topic | Codebase Value | Notes | Status / Action |
 | :--- | :--- | :--- | :--- |
-| **Embedding Model & Dimension** | `all-MiniLM-L6-v2` (`384D`) | OpenAI / Gemini (`1536D`) | Decide whether to standardize on 384D local embeddings or migrate to 1536D API embeddings |
-| **LLM Model Name** | `gemini-3.1-flash-lite` | `gemini-3.1-flash-lite` / `gemini-2.0-flash` | Confirm default production LLM model string across all node definitions |
-| **Chunk Window Definition** | Character length in `vector_service.py` | Token count in implementation plan | Update chunker logic to use tiktoken/token-based splitter |
+| **Embedding Model & Dimension** | `BAAI/bge-small-en-v1.5` (`384D`, local) | Sole supported 384D local embedding model with `embedding_model` tracking and query prefixing | **Resolved** |
+| **LLM Model Name** | `GEMINI_MODEL` (`gemini-3.1-flash-lite` default) | Configurable via `.env` with `GEMINI_FALLBACK_MODELS` and `GROQ_MODEL` | **Configurable** |
+| **Chunk Strategy** | `v2-hierarchical` (800–1200 parent / 250–450 child tokens) | Legacy `v1-fixed-500` chunks preserved via `chunking_version` for evaluation | **Implemented** |
