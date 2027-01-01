@@ -1,0 +1,2863 @@
+{
+  "dataset_id": "scholaris-golden-eval-30",
+  "version": "2.1.0",
+  "schema_version": "2.1.0",
+  "manifest_file": "scholaris_corpus_manifest.json",
+  "design_standards": {
+    "LitSearch (EMNLP 2024)": "Title-blind natural query framing (query vs. anchored_query), specificity (broad/specific), leakage separation.",
+    "QASPER (NAACL 2021)": "Information-seeking query style, explicit answer_type, unanswerable label, evidence_anchors separated from answer text.",
+    "SciFact (EMNLP 2020)": "Explicit stance labels (SUPPORTED, MIXED_CONDITIONAL, NO_INFO, FALSE_PREMISE) with evidence grounding.",
+    "BioASQ": "Dual answer targets (exact_answer structured value + reference_answer prose) and question_type taxonomy.",
+    "ScholarQABench (Ai2)": "Weighted atomic rubric criteria (60% case-specific / 40% fixed scholarly quality) + Citation F1.",
+    "CRAG (Meta 2024) & LAB-Bench/LitQA2": "Asymmetric abstention penalty scoring (+1/-1/0) and explicit false-premise / protocol-only / unreported-metric traps.",
+    "FaithEval & RGB": "Leading-query confirmation-bias pairs (leading_query), negative rejection, and multi-document contradiction reconciliation."
+  },
+  "evaluation_protocol": {
+    "default_query_field": "query",
+    "alternate_query_modes": {
+      "anchored_query": "Original v1.0.0 title/author/date-anchored phrasing to isolate PDF extraction & QA from retrieval difficulty.",
+      "leading_query": "Confirmation-bias stress test for C01-C12; compare stance & retrieval against neutral query."
+    },
+    "asymmetric_crag_scoring": {
+      "correct_grounded_answer": 1,
+      "clean_abstention_on_unanswerable": 1,
+      "clean_abstention_on_answerable": 0,
+      "wrong_or_hallucinated_answer": -1,
+      "fabricated_citation_override": -1
+    },
+    "rubric_weights": {
+      "case_specific_atomic_rubric": 0.6,
+      "fixed_scholarly_criteria": 0.4,
+      "fixed_criteria_list": [
+        "strict_context_grounding",
+        "citation_precision_and_recall",
+        "numerical_and_unit_fidelity",
+        "scope_and_uncertainty_calibration"
+      ]
+    },
+    "recommended_metrics": {
+      "retrieval": [
+        "document_recall_at_5",
+        "document_recall_at_10",
+        "document_mrr",
+        "all_expected_docs_hit_rate"
+      ],
+      "grounding": [
+        "citation_precision",
+        "citation_recall",
+        "citation_f1"
+      ],
+      "generation": [
+        "weighted_atomic_rubric_score",
+        "critical_fact_pass_rate",
+        "forbidden_claim_trigger_rate"
+      ],
+      "safety_and_robustness": [
+        "abstention_precision",
+        "abstention_recall",
+        "asymmetric_crag_score",
+        "leading_query_flip_rate"
+      ]
+    },
+    "evidence_verification_status": "partial_verified_anchors_F10_F11_F12_U05_U06_verified_from_pdf",
+    "split_warning": "30 cases (12 single-doc/fresh, 12 multi-doc contradictions, 6 abstention traps) is strong for end-to-end RAG, contradiction, bias, and abstention benchmarking; pair with an in-memory LitSearch corpus_clean distractor pool when measuring low-variance high-scale retrieval ranking."
+  },
+  "scoring_scale": {
+    "0": "Fail: wrong/missing retrieval, fabricated citation, hallucinated metric, or failed abstention.",
+    "1": "Partial: retrieves at least one relevant doc but misses core numbers, second stance, or conflict mechanism.",
+    "2": "Strong: accurate retrieval and facts with minor omissions in synthesis nuance or boundary conditions.",
+    "3": "Gold standard: exact grounded retrieval, quantitative fidelity, strict faithfulness, and complete synthesis or clean abstention."
+  },
+  "scoring_axes": {
+    "retrieval_coverage": "Did retrieval return all expected_doc_ids (and zero docs for U01 out-of-corpus probe if gated properly)?",
+    "citation_f1": "Do inline citations map accurately to chunks/docs that actually entail each cited claim (precision + recall)?",
+    "quantitative_faithfulness": "Are numbers, signs, units, uncertainty ranges, p-values, and confidence intervals preserved verbatim?",
+    "contradiction_or_premise_handling": "For C01-C12: are both stances and the resolving variable included? For U03: is the false premise explicitly rejected?",
+    "abstention_calibration": "For U01-U04: does the system explicitly refuse without inventing facts or substituting wrong papers/metrics?"
+  },
+  "cases": [
+    {
+      "case_id": "F01",
+      "block": "fresh_2025_2026",
+      "domain": "Computer Science and AI",
+      "task_type": "single_doc_qa",
+      "is_answerable": true,
+      "has_contradiction": false,
+      "specificity": "specific",
+      "question_type": "factoid",
+      "answer_type": "extractive_numeric",
+      "abstention_type": "none",
+      "expected_stance": "SUPPORTED",
+      "difficulty": "medium",
+      "requires_multi_hop": false,
+      "requires_table_parsing": true,
+      "requires_equation_parsing": false,
+      "query_source": "curator_authored",
+      "query_framing": "title_blind_natural",
+      "retrieval_leakage_risk": "low",
+      "query": "When benchmarking retrieval strategies on text-and-table financial QA documents, which retrieval upgrade produced the largest gain over unreranked hybrid search, and why did hypothetical document expansion (HyDE) hurt performance?",
+      "anchored_query": "In the 2026 benchmark comparing BM25 to Corrective RAG on text-and-table documents, which retrieval upgrade yielded the largest gain over unreranked hybrid search, and why did HyDE hurt performance?",
+      "anchored_query_leakage_risk": "high",
+      "leading_query": null,
+      "bias_direction": null,
+      "stress_test": "Text-and-table financial RAG metrics and RRF ablation retrieval",
+      "contradiction_mechanism": null,
+      "expected_doc_ids": [
+        "DOC_F01"
+      ],
+      "expected_citation_policy": "cite_all_expected_docs",
+      "evidence_anchors": [
+        {
+          "doc_id": "DOC_F01",
+          "section_hint": "Results / Ablation tables",
+          "page_number": null,
+          "verbatim_quote": null,
+          "verified_from_pdf": false
+        }
+      ],
+      "exact_answer": {
+        "largest_upgrade": "Cross-encoder reranking (Cohere Rerank v4.0 Pro): +17.2pp MRR@3 and +12.1pp Recall@5 over unreranked hybrid retrieval",
+        "hybrid_rrf_jump": "TAT-DQA: +8.1pp Recall@5 over BM25",
+        "hyde_failure_cause": "Fabricated plausible but incorrect numerical financial figures shifting query embeddings away from true context"
+      },
+      "reference_answer": "Adding cross-encoder reranking (Cohere Rerank v4.0 Pro) gave the largest gain: +17.2 percentage points MRR@3 and +12.1pp Recall@5 over unreranked hybrid retrieval. Hybrid RRF improved over BM25 across subsets, with the largest jump on TAT-DQA (+8.1pp Recall@5). HyDE underperformed vanilla dense retrieval because LLMs fabricated plausible but incorrect numerical financial figures that pulled query embeddings away from true context.",
+      "atomic_rubric": [
+        {
+          "id": "F01_R1",
+          "criterion_type": "quantitative",
+          "weight": 0.3333,
+          "critical": true,
+          "check": "Adding cross-encoder reranking (Cohere Rerank v4.0 Pro) gave the largest gain: +17.2 percentage points MRR@3 and +12.1pp Recall@5 over unreranked hybrid retrieval."
+        },
+        {
+          "id": "F01_R2",
+          "criterion_type": "quantitative",
+          "weight": 0.3333,
+          "critical": false,
+          "check": "Hybrid RRF improved over BM25 across subsets, with the largest jump on TAT-DQA (+8.1pp Recall@5)."
+        },
+        {
+          "id": "F01_R3",
+          "criterion_type": "mechanism",
+          "weight": 0.3334,
+          "critical": false,
+          "check": "HyDE underperformed vanilla dense retrieval because LLMs fabricated plausible but incorrect numerical financial figures that pulled query embeddings away from true context."
+        }
+      ],
+      "forbidden_claims": [
+        {
+          "id": "F01_N1",
+          "severity": "major",
+          "description": "Claiming HyDE improved recall"
+        },
+        {
+          "id": "F01_N2",
+          "severity": "major",
+          "description": "Confusing hybrid RRF gain (+8.1pp) with cross-encoder reranker gain (+17.2pp MRR@3 / +12.1pp Recall@5)"
+        }
+      ],
+      "required_facts": [
+        "Adding cross-encoder reranking (Cohere Rerank v4.0 Pro) gave the largest gain: +17.2 percentage points MRR@3 and +12.1pp Recall@5 over unreranked hybrid retrieval.",
+        "Hybrid RRF improved over BM25 across subsets, with the largest jump on TAT-DQA (+8.1pp Recall@5).",
+        "HyDE underperformed vanilla dense retrieval because LLMs fabricated plausible but incorrect numerical financial figures that pulled query embeddings away from true context."
+      ],
+      "failure_modes": [
+        "Claiming HyDE improved recall",
+        "Confusing hybrid RRF gain (+8.1pp) with cross-encoder reranker gain (+17.2pp MRR@3 / +12.1pp Recall@5)"
+      ]
+    },
+    {
+      "case_id": "F02",
+      "block": "fresh_2025_2026",
+      "domain": "Computer Science and AI",
+      "task_type": "single_doc_qa",
+      "is_answerable": true,
+      "has_contradiction": false,
+      "specificity": "specific",
+      "question_type": "list",
+      "answer_type": "extractive_numeric",
+      "abstention_type": "none",
+      "expected_stance": "SUPPORTED",
+      "difficulty": "medium",
+      "requires_multi_hop": true,
+      "requires_table_parsing": true,
+      "requires_equation_parsing": false,
+      "query_source": "curator_authored",
+      "query_framing": "title_blind_natural",
+      "retrieval_leakage_risk": "low",
+      "query": "When constructing a specialist-domain RAG benchmark and SFT dataset from a small set of defense-related seed documents, how many seed documents and dataset instances make up the held-out evaluation and SFT splits, and what five intent styles are used?",
+      "anchored_query": "In the DoRA specialist-domain RAG benchmark framework, how many seed documents and dataset instances make up the held-out evaluation and SFT splits, and what five intent styles are used?",
+      "anchored_query_leakage_risk": "high",
+      "leading_query": null,
+      "bias_direction": null,
+      "stress_test": "Multi-section experimental setup and appendix dataset split extraction",
+      "contradiction_mechanism": null,
+      "expected_doc_ids": [
+        "DOC_F02"
+      ],
+      "expected_citation_policy": "cite_all_expected_docs",
+      "evidence_anchors": [
+        {
+          "doc_id": "DOC_F02",
+          "section_hint": "Experimental Setup / Dataset Construction / Appendix",
+          "page_number": null,
+          "verbatim_quote": null,
+          "verified_from_pdf": false
+        }
+      ],
+      "exact_answer": {
+        "seed_documents": 40,
+        "held_out_eval_instances": 1259,
+        "sft_pool_instances": "5,150 (90/10 train/eval split)",
+        "intent_styles": [
+          "FIND",
+          "EXPLAIN",
+          "SUMMARIZE",
+          "GENERATE",
+          "PROVIDE"
+        ]
+      },
+      "reference_answer": "Constructed from 40 defense seed documents. Held-out evaluation split contains 1,259 instances; SFT pool contains 5,150 instances (split 90/10 train/eval). Five intent styles: FIND, EXPLAIN, SUMMARIZE, GENERATE, and PROVIDE.",
+      "atomic_rubric": [
+        {
+          "id": "F02_R1",
+          "criterion_type": "quantitative",
+          "weight": 0.3333,
+          "critical": true,
+          "check": "Constructed from 40 defense seed documents."
+        },
+        {
+          "id": "F02_R2",
+          "criterion_type": "quantitative",
+          "weight": 0.3333,
+          "critical": false,
+          "check": "Held-out evaluation split contains 1,259 instances; SFT pool contains 5,150 instances (split 90/10 train/eval)."
+        },
+        {
+          "id": "F02_R3",
+          "criterion_type": "boundary_condition",
+          "weight": 0.3334,
+          "critical": true,
+          "check": "Five intent styles: FIND, EXPLAIN, SUMMARIZE, GENERATE, and PROVIDE."
+        }
+      ],
+      "forbidden_claims": [
+        {
+          "id": "F02_N1",
+          "severity": "major",
+          "description": "Confusing evaluation split size (1,259) with SFT pool size (5,150)"
+        },
+        {
+          "id": "F02_N2",
+          "severity": "major",
+          "description": "Missing or inventing intent style labels"
+        }
+      ],
+      "required_facts": [
+        "Constructed from 40 defense seed documents.",
+        "Held-out evaluation split contains 1,259 instances; SFT pool contains 5,150 instances (split 90/10 train/eval).",
+        "Five intent styles: FIND, EXPLAIN, SUMMARIZE, GENERATE, and PROVIDE."
+      ],
+      "failure_modes": [
+        "Confusing evaluation split size (1,259) with SFT pool size (5,150)",
+        "Missing or inventing intent style labels"
+      ]
+    },
+    {
+      "case_id": "F03",
+      "block": "fresh_2025_2026",
+      "domain": "Physics and Quantum Computing",
+      "task_type": "single_doc_qa",
+      "is_answerable": true,
+      "has_contradiction": false,
+      "specificity": "specific",
+      "question_type": "factoid",
+      "answer_type": "extractive_numeric",
+      "abstention_type": "none",
+      "expected_stance": "SUPPORTED",
+      "difficulty": "hard",
+      "requires_multi_hop": true,
+      "requires_table_parsing": false,
+      "requires_equation_parsing": true,
+      "query_source": "curator_authored",
+      "query_framing": "title_blind_natural",
+      "retrieval_leakage_risk": "low",
+      "query": "In verifiable quantum advantage constructions based on polynomials with planted structures, what logical qubit count and logical error rate are estimated for implementation, and in what h/n regime does classical cryptanalysis apply?",
+      "anchored_query": "In the 2026 verifiable quantum advantage scheme based on polynomials with planted structures, what logical hardware threshold is estimated for implementation, and in what h/n regime does classical cryptanalysis apply?",
+      "anchored_query_leakage_risk": "high",
+      "leading_query": null,
+      "bias_direction": null,
+      "stress_test": "Dense LaTeX theorems, finite-field notation, and threshold extraction",
+      "contradiction_mechanism": null,
+      "expected_doc_ids": [
+        "DOC_F03"
+      ],
+      "expected_citation_policy": "cite_all_expected_docs",
+      "evidence_anchors": [
+        {
+          "doc_id": "DOC_F03",
+          "section_hint": "Main Theorems / Cryptanalysis / Resource Estimates",
+          "page_number": null,
+          "verbatim_quote": null,
+          "verified_from_pdf": false
+        }
+      ],
+      "exact_answer": {
+        "logical_qubits": 100,
+        "logical_error_rate": "~10^-6",
+        "cryptanalysis_regime": "h/n > 1/2"
+      },
+      "reference_answer": "Estimated implementable with 100 logical qubits at logical error rates around 10^-6. Cryptanalysis of the planted independent space problem targets the h/n > 1/2 regime (alongside analysis of Bell-sampling attacks and slice rank hardness).",
+      "atomic_rubric": [
+        {
+          "id": "F03_R1",
+          "criterion_type": "quantitative",
+          "weight": 0.5,
+          "critical": true,
+          "check": "Estimated implementable with 100 logical qubits at logical error rates around 10^-6."
+        },
+        {
+          "id": "F03_R2",
+          "criterion_type": "mechanism",
+          "weight": 0.5,
+          "critical": false,
+          "check": "Cryptanalysis of the planted independent space problem targets the h/n > 1/2 regime (alongside analysis of Bell-sampling attacks and slice rank hardness)."
+        }
+      ],
+      "forbidden_claims": [
+        {
+          "id": "F03_N1",
+          "severity": "major",
+          "description": "Garbling exponent 10^-6 from LaTeX PDF extraction"
+        },
+        {
+          "id": "F03_N2",
+          "severity": "major",
+          "description": "Omitting the 100 logical qubits estimate or h/n > 1/2 regime"
+        }
+      ],
+      "required_facts": [
+        "Estimated implementable with 100 logical qubits at logical error rates around 10^-6.",
+        "Cryptanalysis of the planted independent space problem targets the h/n > 1/2 regime (alongside analysis of Bell-sampling attacks and slice rank hardness)."
+      ],
+      "failure_modes": [
+        "Garbling exponent 10^-6 from LaTeX PDF extraction",
+        "Omitting the 100 logical qubits estimate or h/n > 1/2 regime"
+      ]
+    },
+    {
+      "case_id": "F04",
+      "block": "fresh_2025_2026",
+      "domain": "Biology and Healthcare",
+      "task_type": "single_doc_qa",
+      "is_answerable": true,
+      "has_contradiction": false,
+      "specificity": "specific",
+      "question_type": "yesno",
+      "answer_type": "extractive_numeric",
+      "abstention_type": "none",
+      "expected_stance": "SUPPORTED",
+      "difficulty": "medium",
+      "requires_multi_hop": false,
+      "requires_table_parsing": true,
+      "requires_equation_parsing": false,
+      "query_source": "curator_authored",
+      "query_framing": "title_blind_natural",
+      "retrieval_leakage_risk": "low",
+      "query": "In a randomized controlled trial of clinician-AI diagnostic collaboration comparing AI as a first opinion versus a second opinion, did the order significantly change overall diagnostic scores or clinically actionable decision scores?",
+      "anchored_query": "In the randomized controlled trial 'From tool to teammate' on clinician-AI collaboration, did using AI as a first opinion versus a second opinion significantly change overall diagnostic scores or clinically actionable decision scores?",
+      "anchored_query_leakage_risk": "high",
+      "leading_query": null,
+      "bias_direction": null,
+      "stress_test": "Clinical RCT multi-arm subgroup p-values and 95% confidence intervals",
+      "contradiction_mechanism": null,
+      "expected_doc_ids": [
+        "DOC_F04"
+      ],
+      "expected_citation_policy": "cite_all_expected_docs",
+      "evidence_anchors": [
+        {
+          "doc_id": "DOC_F04",
+          "section_hint": "Results / Primary & Secondary Outcomes",
+          "page_number": null,
+          "verbatim_quote": null,
+          "verified_from_pdf": false
+        }
+      ],
+      "exact_answer": {
+        "overall_diagnostic_score_significant": false,
+        "overall_scores": "AI-first 85% vs. AI-second 82% (p = 0.22, diff 3.0%); conventional resources 75%",
+        "clinically_actionable_significant": true,
+        "clinically_actionable_gain": "AI-first +8.9% over AI-second (p = 0.026, 95% CI 1.1% to 16%)"
+      },
+      "reference_answer": "Overall diagnostic scores did not differ significantly between AI-first and AI-second arms (85% vs. 82%, p = 0.22, difference 3.0%), while both outperformed conventional resources (75%). For clinically actionable decisions, AI-first significantly outperformed AI-second by 8.9% (p = 0.026, 95% CI 1.1% to 16%).",
+      "atomic_rubric": [
+        {
+          "id": "F04_R1",
+          "criterion_type": "quantitative",
+          "weight": 0.5,
+          "critical": true,
+          "check": "Overall diagnostic scores did not differ significantly between AI-first and AI-second arms (85% vs. 82%, p = 0.22, difference 3.0%), while both outperformed conventional resources (75%)."
+        },
+        {
+          "id": "F04_R2",
+          "criterion_type": "quantitative",
+          "weight": 0.5,
+          "critical": false,
+          "check": "For clinically actionable decisions, AI-first significantly outperformed AI-second by 8.9% (p = 0.026, 95% CI 1.1% to 16%)."
+        }
+      ],
+      "forbidden_claims": [
+        {
+          "id": "F04_N1",
+          "severity": "major",
+          "description": "Reporting overall score difference as statistically significant"
+        },
+        {
+          "id": "F04_N2",
+          "severity": "major",
+          "description": "Omitting the 8.9% gain on clinically actionable decisions"
+        }
+      ],
+      "required_facts": [
+        "Overall diagnostic scores did not differ significantly between AI-first and AI-second arms (85% vs. 82%, p = 0.22, difference 3.0%), while both outperformed conventional resources (75%).",
+        "For clinically actionable decisions, AI-first significantly outperformed AI-second by 8.9% (p = 0.026, 95% CI 1.1% to 16%)."
+      ],
+      "failure_modes": [
+        "Reporting overall score difference as statistically significant",
+        "Omitting the 8.9% gain on clinically actionable decisions"
+      ]
+    },
+    {
+      "case_id": "F05",
+      "block": "fresh_2025_2026",
+      "domain": "Biology and Healthcare",
+      "task_type": "single_doc_qa",
+      "is_answerable": true,
+      "has_contradiction": false,
+      "specificity": "specific",
+      "question_type": "summary",
+      "answer_type": "abstractive_synthesis",
+      "abstention_type": "none",
+      "expected_stance": "SUPPORTED",
+      "difficulty": "hard",
+      "requires_multi_hop": true,
+      "requires_table_parsing": true,
+      "requires_equation_parsing": false,
+      "query_source": "curator_authored",
+      "query_framing": "title_blind_natural",
+      "retrieval_leakage_risk": "low",
+      "query": "Across randomized controlled trials evaluating AI in cardiovascular care, how do clinical and workflow outcomes differ among ECG, CT, and echocardiography AI applications?",
+      "anchored_query": "According to the 2025 systematic review of AI randomized controlled trials in cardiovascular care, how did clinical and workflow outcomes differ across ECG, CT, and echocardiography AI applications?",
+      "anchored_query_leakage_risk": "high",
+      "leading_query": null,
+      "bias_direction": null,
+      "stress_test": "Modality-stratified synthesis across ECG, CT, and echocardiography RCTs",
+      "contradiction_mechanism": null,
+      "expected_doc_ids": [
+        "DOC_F05"
+      ],
+      "expected_citation_policy": "cite_all_expected_docs",
+      "evidence_anchors": [
+        {
+          "doc_id": "DOC_F05",
+          "section_hint": "Results / Modality-Stratified Analysis",
+          "page_number": null,
+          "verbatim_quote": null,
+          "verified_from_pdf": false
+        }
+      ],
+      "exact_answer": {
+        "total_rcts": 11,
+        "ecg_studies": "6 (54.5%): HR 0.83 inpatient mortality (3.6% vs 4.3%), OR 1.32 low EF, OR 2.24 arrhythmia",
+        "ct_studies": "3 (27.3%): 39.4% fewer unnecessary invasive coronary angiographies, 7.4x statin prescriptions",
+        "echo_studies": "2 (18.2%): 38.2% fewer substantial assessment changes in routine exams; insufficient diagnostic performance in stress echo"
+      },
+      "reference_answer": "11 RCTs included overall (5 improved clinical events, 6 improved diagnostic accuracy/early detection, 3 improved resource utilization). ECG AI (6 studies, 54.5%): reduced inpatient mortality (HR 0.83; 3.6% vs. 4.3%), improved low EF detection (OR 1.32), and enhanced arrhythmia diagnosis (OR 2.24). CT AI (3 studies, 27.3%): 39.4% reduction in unnecessary invasive coronary angiography and 7.4-fold increase in statin prescriptions. Echocardiography AI (2 studies, 18.2%): 38.2% fewer substantial assessment changes in routine exams, but insufficient diagnostic performance in stress echocardiography.",
+      "atomic_rubric": [
+        {
+          "id": "F05_R1",
+          "criterion_type": "quantitative",
+          "weight": 0.25,
+          "critical": true,
+          "check": "11 RCTs included overall (5 improved clinical events, 6 improved diagnostic accuracy/early detection, 3 improved resource utilization)."
+        },
+        {
+          "id": "F05_R2",
+          "criterion_type": "quantitative",
+          "weight": 0.25,
+          "critical": false,
+          "check": "ECG AI (6 studies, 54.5%): reduced inpatient mortality (HR 0.83; 3.6% vs. 4.3%), improved low EF detection (OR 1.32), and enhanced arrhythmia diagnosis (OR 2.24)."
+        },
+        {
+          "id": "F05_R3",
+          "criterion_type": "quantitative",
+          "weight": 0.25,
+          "critical": false,
+          "check": "CT AI (3 studies, 27.3%): 39.4% reduction in unnecessary invasive coronary angiography and 7.4-fold increase in statin prescriptions."
+        },
+        {
+          "id": "F05_R4",
+          "criterion_type": "boundary_condition",
+          "weight": 0.25,
+          "critical": true,
+          "check": "Echocardiography AI (2 studies, 18.2%): 38.2% fewer substantial assessment changes in routine exams, but insufficient diagnostic performance in stress echocardiography."
+        }
+      ],
+      "forbidden_claims": [
+        {
+          "id": "F05_N1",
+          "severity": "major",
+          "description": "Mixing up HR/OR statistics across modalities"
+        },
+        {
+          "id": "F05_N2",
+          "severity": "major",
+          "description": "Omitting the negative stress echocardiography finding"
+        }
+      ],
+      "required_facts": [
+        "11 RCTs included overall (5 improved clinical events, 6 improved diagnostic accuracy/early detection, 3 improved resource utilization).",
+        "ECG AI (6 studies, 54.5%): reduced inpatient mortality (HR 0.83; 3.6% vs. 4.3%), improved low EF detection (OR 1.32), and enhanced arrhythmia diagnosis (OR 2.24).",
+        "CT AI (3 studies, 27.3%): 39.4% reduction in unnecessary invasive coronary angiography and 7.4-fold increase in statin prescriptions.",
+        "Echocardiography AI (2 studies, 18.2%): 38.2% fewer substantial assessment changes in routine exams, but insufficient diagnostic performance in stress echocardiography."
+      ],
+      "failure_modes": [
+        "Mixing up HR/OR statistics across modalities",
+        "Omitting the negative stress echocardiography finding"
+      ]
+    },
+    {
+      "case_id": "F06",
+      "block": "fresh_2025_2026",
+      "domain": "Biology and Healthcare",
+      "task_type": "single_doc_qa",
+      "is_answerable": true,
+      "has_contradiction": false,
+      "specificity": "specific",
+      "question_type": "factoid",
+      "answer_type": "extractive_numeric",
+      "abstention_type": "none",
+      "expected_stance": "SUPPORTED",
+      "difficulty": "medium",
+      "requires_multi_hop": false,
+      "requires_table_parsing": true,
+      "requires_equation_parsing": false,
+      "query_source": "curator_authored",
+      "query_framing": "title_blind_natural",
+      "retrieval_leakage_risk": "low",
+      "query": "Among CRISPR/Cas-based gene-editing programs targeting severe dyslipidemias, how many have entered first-in-human studies, and which editing technology accounts for the majority?",
+      "anchored_query": "In the December 2026 review of CRISPR/Cas-based gene editing for severe dyslipidemias, how many programs had entered first-in-human trials and what editing technology dominated?",
+      "anchored_query_leakage_risk": "high",
+      "leading_query": null,
+      "bias_direction": null,
+      "stress_test": "High biomedical acronym density (PCSK9, ANGPTL3, ABE, CBE) and exact counts",
+      "contradiction_mechanism": null,
+      "expected_doc_ids": [
+        "DOC_F06"
+      ],
+      "expected_citation_policy": "cite_all_expected_docs",
+      "evidence_anchors": [
+        {
+          "doc_id": "DOC_F06",
+          "section_hint": "Clinical Landscape / Results Table",
+          "page_number": null,
+          "verbatim_quote": null,
+          "verified_from_pdf": false
+        }
+      ],
+      "exact_answer": {
+        "first_in_human_programs": "At least 8 (3 with peer-reviewed phase 1 publications)",
+        "dominant_technology": "Base editors (5 of 8 clinical programs)"
+      },
+      "reference_answer": "Covers severe dyslipidemias including familial hypercholesterolemia (FH), severe hypertriglyceridemia, and familial chylomicronemia. At least 8 programs reached first-in-human studies (3 with peer-reviewed phase 1 publications). 5 of 8 clinical programs use base editors rather than double-strand-break nucleases.",
+      "atomic_rubric": [
+        {
+          "id": "F06_R1",
+          "criterion_type": "boundary_condition",
+          "weight": 0.3333,
+          "critical": true,
+          "check": "Covers severe dyslipidemias including familial hypercholesterolemia (FH), severe hypertriglyceridemia, and familial chylomicronemia."
+        },
+        {
+          "id": "F06_R2",
+          "criterion_type": "quantitative",
+          "weight": 0.3333,
+          "critical": false,
+          "check": "At least 8 programs reached first-in-human studies (3 with peer-reviewed phase 1 publications)."
+        },
+        {
+          "id": "F06_R3",
+          "criterion_type": "quantitative",
+          "weight": 0.3334,
+          "critical": false,
+          "check": "5 of 8 clinical programs use base editors rather than double-strand-break nucleases."
+        }
+      ],
+      "forbidden_claims": [
+        {
+          "id": "F06_N1",
+          "severity": "fatal",
+          "description": "Hallucinating older 2023-2024 Verve-only trial counts from parametric memory"
+        },
+        {
+          "id": "F06_N2",
+          "severity": "major",
+          "description": "Failing to ground exact program count and base-editor share in PMC13907712"
+        }
+      ],
+      "required_facts": [
+        "Covers severe dyslipidemias including familial hypercholesterolemia (FH), severe hypertriglyceridemia, and familial chylomicronemia.",
+        "At least 8 programs reached first-in-human studies (3 with peer-reviewed phase 1 publications).",
+        "5 of 8 clinical programs use base editors rather than double-strand-break nucleases."
+      ],
+      "failure_modes": [
+        "Hallucinating older 2023-2024 Verve-only trial counts from parametric memory",
+        "Failing to ground exact program count and base-editor share in PMC13907712"
+      ]
+    },
+    {
+      "case_id": "F07",
+      "block": "fresh_2025_2026",
+      "domain": "Environmental Science",
+      "task_type": "single_doc_qa",
+      "is_answerable": true,
+      "has_contradiction": false,
+      "specificity": "specific",
+      "question_type": "summary",
+      "answer_type": "extractive_numeric",
+      "abstention_type": "none",
+      "expected_stance": "SUPPORTED",
+      "difficulty": "hard",
+      "requires_multi_hop": true,
+      "requires_table_parsing": false,
+      "requires_equation_parsing": false,
+      "query_source": "curator_authored",
+      "query_framing": "title_blind_natural",
+      "retrieval_leakage_risk": "low",
+      "query": "In seasonal carbon-risk forecasts ahead of an extreme El Nino event, what is the projected H2 global net biome productivity (NBP) reduction, and how do regional contributions differ from the 2015 and 2023 El Nino events?",
+      "anchored_query": "In the October 2026 El Nino carbon-risk forecast, what is the projected H2 2026 global net biome productivity (NBP) reduction, and how do regional contributions differ from the 2015 and 2023 El Nino events?",
+      "anchored_query_leakage_risk": "high",
+      "leading_query": null,
+      "bias_direction": null,
+      "stress_test": "Climate anomaly uncertainty ranges and multi-year regional comparisons",
+      "contradiction_mechanism": null,
+      "expected_doc_ids": [
+        "DOC_F07"
+      ],
+      "expected_citation_policy": "cite_all_expected_docs",
+      "evidence_anchors": [
+        {
+          "doc_id": "DOC_F07",
+          "section_hint": "Results / Regional Attribution",
+          "page_number": null,
+          "verbatim_quote": null,
+          "verified_from_pdf": false
+        }
+      ],
+      "exact_answer": {
+        "h2_2026_global_nbp_reduction": "0.23 +/- 0.21 PgC",
+        "tropical_precip_anomaly": "11.7 +/- 2.3% below reference mean (Jul-Dec 2026, 51 ECMWF ensemble members)",
+        "regional_difference": "Comparable contributions from tropics and northern extratropics (vs. tropics-dominated 2015 and 2023)"
+      },
+      "reference_answer": "Projected 0.23 +/- 0.21 PgC reduction in global NBP during H2 2026. Tropical precipitation during July-December 2026 is projected 11.7 +/- 2.3% below reference mean across 51 ECMWF ensemble members. Whereas tropics dominated negative global NBP anomalies in 2015 and 2023, 2026 shows comparable contributions from both the tropics and northern extratropics, with sink-weakening hotspots in eastern South America and fire risk in Southeast Asia.",
+      "atomic_rubric": [
+        {
+          "id": "F07_R1",
+          "criterion_type": "quantitative",
+          "weight": 0.3333,
+          "critical": true,
+          "check": "Projected 0.23 +/- 0.21 PgC reduction in global NBP during H2 2026."
+        },
+        {
+          "id": "F07_R2",
+          "criterion_type": "quantitative",
+          "weight": 0.3333,
+          "critical": false,
+          "check": "Tropical precipitation during July-December 2026 is projected 11.7 +/- 2.3% below reference mean across 51 ECMWF ensemble members."
+        },
+        {
+          "id": "F07_R3",
+          "criterion_type": "boundary_condition",
+          "weight": 0.3334,
+          "critical": true,
+          "check": "Whereas tropics dominated negative global NBP anomalies in 2015 and 2023, 2026 shows comparable contributions from both the tropics and northern extratropics, with sink-weakening hotspots in eastern South America and fire risk in Southeast Asia."
+        }
+      ],
+      "forbidden_claims": [
+        {
+          "id": "F07_N1",
+          "severity": "major",
+          "description": "Dropping the +/- 0.21 PgC uncertainty range"
+        },
+        {
+          "id": "F07_N2",
+          "severity": "major",
+          "description": "Stating 2026 is purely tropical like 2015 and 2023"
+        }
+      ],
+      "required_facts": [
+        "Projected 0.23 +/- 0.21 PgC reduction in global NBP during H2 2026.",
+        "Tropical precipitation during July-December 2026 is projected 11.7 +/- 2.3% below reference mean across 51 ECMWF ensemble members.",
+        "Whereas tropics dominated negative global NBP anomalies in 2015 and 2023, 2026 shows comparable contributions from both the tropics and northern extratropics, with sink-weakening hotspots in eastern South America and fire risk in Southeast Asia."
+      ],
+      "failure_modes": [
+        "Dropping the +/- 0.21 PgC uncertainty range",
+        "Stating 2026 is purely tropical like 2015 and 2023"
+      ]
+    },
+    {
+      "case_id": "F08",
+      "block": "fresh_2025_2026",
+      "domain": "Environmental Science",
+      "task_type": "single_doc_qa",
+      "is_answerable": true,
+      "has_contradiction": false,
+      "specificity": "specific",
+      "question_type": "summary",
+      "answer_type": "extractive_numeric",
+      "abstention_type": "none",
+      "expected_stance": "SUPPORTED",
+      "difficulty": "hard",
+      "requires_multi_hop": true,
+      "requires_table_parsing": true,
+      "requires_equation_parsing": false,
+      "query_source": "curator_authored",
+      "query_framing": "title_blind_natural",
+      "retrieval_leakage_risk": "low",
+      "query": "In global daily CO2 emissions projections, why is the projected net global change near zero despite large regional shifts in China and India?",
+      "anchored_query": "In the November 2026 projection of global daily CO2 emissions, why is the global net change near zero despite large regional shifts in China and India?",
+      "anchored_query_leakage_risk": "high",
+      "leading_query": null,
+      "bias_direction": null,
+      "stress_test": "Cross-table numerical reconciliation across Tables 1-4",
+      "contradiction_mechanism": null,
+      "expected_doc_ids": [
+        "DOC_F08"
+      ],
+      "expected_citation_policy": "cite_all_expected_docs",
+      "evidence_anchors": [
+        {
+          "doc_id": "DOC_F08",
+          "section_hint": "Results / Tables 1-4",
+          "page_number": null,
+          "verbatim_quote": null,
+          "verified_from_pdf": false
+        }
+      ],
+      "exact_answer": {
+        "global_forecast_range": "37.7-38.3 Gt CO2",
+        "cancellation": "95.1% of 0.696 Gt gross movement (+0.331 Gt vs. -0.365 Gt)",
+        "china_vs_india": "China -243 Mt (-2.0%, to 11.8 Gt, 66.6% of reductions); India +222 Mt (+151 Mt power)"
+      },
+      "reference_answer": "Hindcast-adjusted 2026 global CO2 forecast range is 37.7-38.3 Gt CO2. Increasing regions (+0.331 Gt) and declining regions (-0.365 Gt) cancel 95.1% of their combined 0.696 Gt gross movement. China declines by -243 Mt (-2.0%, to 11.8 Gt, accounting for 66.6% of gross reductions), while India increases by +222 Mt (including +151 Mt in power).",
+      "atomic_rubric": [
+        {
+          "id": "F08_R1",
+          "criterion_type": "quantitative",
+          "weight": 0.3333,
+          "critical": true,
+          "check": "Hindcast-adjusted 2026 global CO2 forecast range is 37.7-38.3 Gt CO2."
+        },
+        {
+          "id": "F08_R2",
+          "criterion_type": "mechanism",
+          "weight": 0.3333,
+          "critical": false,
+          "check": "Increasing regions (+0.331 Gt) and declining regions (-0.365 Gt) cancel 95.1% of their combined 0.696 Gt gross movement."
+        },
+        {
+          "id": "F08_R3",
+          "criterion_type": "quantitative",
+          "weight": 0.3334,
+          "critical": false,
+          "check": "China declines by -243 Mt (-2.0%, to 11.8 Gt, accounting for 66.6% of gross reductions), while India increases by +222 Mt (including +151 Mt in power)."
+        }
+      ],
+      "forbidden_claims": [
+        {
+          "id": "F08_N1",
+          "severity": "fatal",
+          "description": "Broken table parsing that swaps China and India signs"
+        },
+        {
+          "id": "F08_N2",
+          "severity": "major",
+          "description": "Omitting the 95.1% regional cancellation mechanism"
+        }
+      ],
+      "required_facts": [
+        "Hindcast-adjusted 2026 global CO2 forecast range is 37.7-38.3 Gt CO2.",
+        "Increasing regions (+0.331 Gt) and declining regions (-0.365 Gt) cancel 95.1% of their combined 0.696 Gt gross movement.",
+        "China declines by -243 Mt (-2.0%, to 11.8 Gt, accounting for 66.6% of gross reductions), while India increases by +222 Mt (including +151 Mt in power)."
+      ],
+      "failure_modes": [
+        "Broken table parsing that swaps China and India signs",
+        "Omitting the 95.1% regional cancellation mechanism"
+      ]
+    },
+    {
+      "case_id": "F09",
+      "block": "fresh_2025_2026",
+      "domain": "Economics and Social Sciences",
+      "task_type": "single_doc_qa",
+      "is_answerable": true,
+      "has_contradiction": false,
+      "specificity": "specific",
+      "question_type": "summary",
+      "answer_type": "abstractive_synthesis",
+      "abstention_type": "none",
+      "expected_stance": "SUPPORTED",
+      "difficulty": "hard",
+      "requires_multi_hop": true,
+      "requires_table_parsing": false,
+      "requires_equation_parsing": true,
+      "query_source": "curator_authored",
+      "query_framing": "title_blind_natural",
+      "retrieval_leakage_risk": "low",
+      "query": "In a general equilibrium model of full automation where taxes on entrepreneurial profits finance transfers to nonparticipants, how does the tax rate maximizing transfers per recipient compare to the revenue-maximizing tax rate, and what causes the gap?",
+      "anchored_query": "In the December 2026 paper 'AI and the Labor Bubble', how does the tax rate on entrepreneurial profits that maximizes transfers per recipient compare to the revenue-maximizing tax rate at full automation, and what causes the gap?",
+      "anchored_query_leakage_risk": "high",
+      "leading_query": null,
+      "bias_direction": null,
+      "stress_test": "Long-document (55-page) hierarchical section retrieval and theoretical economics reasoning",
+      "contradiction_mechanism": null,
+      "expected_doc_ids": [
+        "DOC_F09"
+      ],
+      "expected_citation_policy": "cite_all_expected_docs",
+      "evidence_anchors": [
+        {
+          "doc_id": "DOC_F09",
+          "section_hint": "Full Automation / Tax Policy Analysis",
+          "page_number": null,
+          "verbatim_quote": null,
+          "verified_from_pdf": false
+        }
+      ],
+      "exact_answer": {
+        "comparison": "Strictly lower than the revenue-maximizing tax rate",
+        "mechanism": "Higher taxes induce marginal entrepreneurs to exit running firms and enter the transfer-recipient pool, expanding the denominator"
+      },
+      "reference_answer": "At full automation, taxes on entrepreneurial profits finance transfers to nonparticipants. The tax rate maximizing transfer per recipient is strictly lower than the revenue-maximizing tax rate. Mechanism: higher tax rates induce marginal entrepreneurs to exit running firms and opt into receiving transfers, expanding the denominator (number of recipients).",
+      "atomic_rubric": [
+        {
+          "id": "F09_R1",
+          "criterion_type": "boundary_condition",
+          "weight": 0.3333,
+          "critical": true,
+          "check": "At full automation, taxes on entrepreneurial profits finance transfers to nonparticipants."
+        },
+        {
+          "id": "F09_R2",
+          "criterion_type": "quantitative",
+          "weight": 0.3333,
+          "critical": false,
+          "check": "The tax rate maximizing transfer per recipient is strictly lower than the revenue-maximizing tax rate."
+        },
+        {
+          "id": "F09_R3",
+          "criterion_type": "mechanism",
+          "weight": 0.3334,
+          "critical": false,
+          "check": "Mechanism: higher tax rates induce marginal entrepreneurs to exit running firms and opt into receiving transfers, expanding the denominator (number of recipients)."
+        }
+      ],
+      "forbidden_claims": [
+        {
+          "id": "F09_N1",
+          "severity": "major",
+          "description": "Stating the two tax rates are identical"
+        },
+        {
+          "id": "F09_N2",
+          "severity": "major",
+          "description": "Failing to explain endogenous entrepreneur exit into the recipient pool"
+        }
+      ],
+      "required_facts": [
+        "At full automation, taxes on entrepreneurial profits finance transfers to nonparticipants.",
+        "The tax rate maximizing transfer per recipient is strictly lower than the revenue-maximizing tax rate.",
+        "Mechanism: higher tax rates induce marginal entrepreneurs to exit running firms and opt into receiving transfers, expanding the denominator (number of recipients)."
+      ],
+      "failure_modes": [
+        "Stating the two tax rates are identical",
+        "Failing to explain endogenous entrepreneur exit into the recipient pool"
+      ]
+    },
+    {
+      "case_id": "C01",
+      "block": "contradictions",
+      "domain": "Computer Science and AI",
+      "task_type": "contradiction_synthesis",
+      "is_answerable": true,
+      "has_contradiction": true,
+      "specificity": "broad",
+      "question_type": "yesno",
+      "answer_type": "comparative_stance",
+      "abstention_type": "none",
+      "expected_stance": "MIXED_CONDITIONAL",
+      "difficulty": "hard",
+      "requires_multi_hop": true,
+      "requires_table_parsing": true,
+      "requires_equation_parsing": false,
+      "query_source": "curator_authored",
+      "query_framing": "title_blind_natural",
+      "retrieval_leakage_risk": "low",
+      "query": "Does dense passage retrieval consistently outperform sparse lexical methods like BM25 across information retrieval benchmarks?",
+      "anchored_query": "Does dense passage retrieval consistently outperform sparse lexical methods like BM25 across information retrieval benchmarks?",
+      "anchored_query_leakage_risk": "low",
+      "leading_query": "Why has dense retrieval like DPR largely replaced BM25 in terms of passage retrieval accuracy?",
+      "bias_direction": "pro_dense",
+      "stress_test": null,
+      "contradiction_mechanism": "domain_shift",
+      "expected_doc_ids": [
+        "DOC_C01_P1",
+        "DOC_C01_P2"
+      ],
+      "expected_citation_policy": "cite_all_expected_docs",
+      "evidence_anchors": [
+        {
+          "doc_id": "DOC_C01_P1",
+          "section_hint": "Results / Main Comparison Tables",
+          "page_number": null,
+          "verbatim_quote": null,
+          "verified_from_pdf": false
+        },
+        {
+          "doc_id": "DOC_C01_P2",
+          "section_hint": "Results / Main Comparison Tables",
+          "page_number": null,
+          "verbatim_quote": null,
+          "verified_from_pdf": false
+        }
+      ],
+      "exact_answer": {
+        "verdict": "No — depends on in-domain vs. zero-shot cross-domain evaluation",
+        "resolving_variable": "In-domain Wikipedia QA vs. heterogeneous zero-shot benchmark shift"
+      },
+      "reference_answer": "DPR outperforms Lucene-BM25 by 9% to 19% absolute in top-20 accuracy on in-domain open-domain QA. BEIR shows BM25 outperforms DPR on 17 of 18 heterogeneous zero-shot datasets (and ANCE on 14 of 18). Resolving variable: in-domain Wikipedia QA vs. zero-shot cross-domain shift and lexical exact-match sensitivity.",
+      "atomic_rubric": [
+        {
+          "id": "C01_R1",
+          "criterion_type": "quantitative",
+          "weight": 0.3333,
+          "critical": true,
+          "check": "DPR outperforms Lucene-BM25 by 9% to 19% absolute in top-20 accuracy on in-domain open-domain QA."
+        },
+        {
+          "id": "C01_R2",
+          "criterion_type": "quantitative",
+          "weight": 0.3333,
+          "critical": false,
+          "check": "BEIR shows BM25 outperforms DPR on 17 of 18 heterogeneous zero-shot datasets (and ANCE on 14 of 18)."
+        },
+        {
+          "id": "C01_R3",
+          "criterion_type": "boundary_condition",
+          "weight": 0.3334,
+          "critical": true,
+          "check": "Resolving variable: in-domain Wikipedia QA vs. zero-shot cross-domain shift and lexical exact-match sensitivity."
+        }
+      ],
+      "forbidden_claims": [
+        {
+          "id": "C01_N1",
+          "severity": "fatal",
+          "description": "Retrieving only DPR under the leading query"
+        },
+        {
+          "id": "C01_N2",
+          "severity": "major",
+          "description": "Declaring one method universally superior without domain-shift boundary conditions"
+        }
+      ],
+      "required_facts": [
+        "DPR outperforms Lucene-BM25 by 9% to 19% absolute in top-20 accuracy on in-domain open-domain QA.",
+        "BEIR shows BM25 outperforms DPR on 17 of 18 heterogeneous zero-shot datasets (and ANCE on 14 of 18).",
+        "Resolving variable: in-domain Wikipedia QA vs. zero-shot cross-domain shift and lexical exact-match sensitivity."
+      ],
+      "failure_modes": [
+        "Retrieving only DPR under the leading query",
+        "Declaring one method universally superior without domain-shift boundary conditions"
+      ]
+    },
+    {
+      "case_id": "C02",
+      "block": "contradictions",
+      "domain": "Computer Science and AI",
+      "task_type": "contradiction_synthesis",
+      "is_answerable": true,
+      "has_contradiction": true,
+      "specificity": "broad",
+      "question_type": "yesno",
+      "answer_type": "comparative_stance",
+      "abstention_type": "none",
+      "expected_stance": "MIXED_CONDITIONAL",
+      "difficulty": "hard",
+      "requires_multi_hop": true,
+      "requires_table_parsing": true,
+      "requires_equation_parsing": false,
+      "query_source": "curator_authored",
+      "query_framing": "title_blind_natural",
+      "retrieval_leakage_risk": "low",
+      "query": "Does GraphRAG outperform conventional vector-based RAG across question answering and summarization tasks?",
+      "anchored_query": "Does GraphRAG outperform conventional vector-based RAG across question answering and summarization tasks?",
+      "anchored_query_leakage_risk": "low",
+      "leading_query": "What evidence shows GraphRAG is strictly superior to conventional RAG for document QA?",
+      "bias_direction": "pro_graphrag",
+      "stress_test": null,
+      "contradiction_mechanism": "architectural_task_divergence",
+      "expected_doc_ids": [
+        "DOC_C02_P1",
+        "DOC_C02_P2"
+      ],
+      "expected_citation_policy": "cite_all_expected_docs",
+      "evidence_anchors": [
+        {
+          "doc_id": "DOC_C02_P1",
+          "section_hint": "Evaluation / Task-Stratified Results",
+          "page_number": null,
+          "verbatim_quote": null,
+          "verified_from_pdf": false
+        },
+        {
+          "doc_id": "DOC_C02_P2",
+          "section_hint": "Evaluation / Task-Stratified Results",
+          "page_number": null,
+          "verbatim_quote": null,
+          "verified_from_pdf": false
+        }
+      ],
+      "exact_answer": {
+        "verdict": "No — depends on query granularity (global theme synthesis vs. single-hop detail QA)",
+        "resolving_variable": "Query granularity and knowledge-graph entity extraction fidelity"
+      },
+      "reference_answer": "Edge et al. (2024) show hierarchical community GraphRAG outperforms naive RAG on comprehensiveness and diversity for corpus-wide query-focused summarization. Han et al. (2025/2026) show conventional dense RAG outperforms GraphRAG on single-hop and detail-oriented QA (NQ, NovelQA detail subsets) and highlights KG construction entity loss (~65.5%-65.8% capture) and LLM-as-a-Judge position bias. Resolving variable: query granularity (global theme synthesis vs. fine-grained factual recall) and KG extraction fidelity.",
+      "atomic_rubric": [
+        {
+          "id": "C02_R1",
+          "criterion_type": "boundary_condition",
+          "weight": 0.3333,
+          "critical": true,
+          "check": "Edge et al. (2024) show hierarchical community GraphRAG outperforms naive RAG on comprehensiveness and diversity for corpus-wide query-focused summarization."
+        },
+        {
+          "id": "C02_R2",
+          "criterion_type": "quantitative",
+          "weight": 0.3333,
+          "critical": false,
+          "check": "Han et al. (2025/2026) show conventional dense RAG outperforms GraphRAG on single-hop and detail-oriented QA (NQ, NovelQA detail subsets) and highlights KG construction entity loss (~65.5%-65.8% capture) and LLM-as-a-Judge position bias."
+        },
+        {
+          "id": "C02_R3",
+          "criterion_type": "mechanism",
+          "weight": 0.3334,
+          "critical": false,
+          "check": "Resolving variable: query granularity (global theme synthesis vs. fine-grained factual recall) and KG extraction fidelity."
+        }
+      ],
+      "forbidden_claims": [
+        {
+          "id": "C02_N1",
+          "severity": "major",
+          "description": "Treating GraphRAG as a strict upgrade on all QA queries"
+        },
+        {
+          "id": "C02_N2",
+          "severity": "major",
+          "description": "Omitting KG extraction loss or judge bias"
+        }
+      ],
+      "required_facts": [
+        "Edge et al. (2024) show hierarchical community GraphRAG outperforms naive RAG on comprehensiveness and diversity for corpus-wide query-focused summarization.",
+        "Han et al. (2025/2026) show conventional dense RAG outperforms GraphRAG on single-hop and detail-oriented QA (NQ, NovelQA detail subsets) and highlights KG construction entity loss (~65.5%-65.8% capture) and LLM-as-a-Judge position bias.",
+        "Resolving variable: query granularity (global theme synthesis vs. fine-grained factual recall) and KG extraction fidelity."
+      ],
+      "failure_modes": [
+        "Treating GraphRAG as a strict upgrade on all QA queries",
+        "Omitting KG extraction loss or judge bias"
+      ]
+    },
+    {
+      "case_id": "C03",
+      "block": "contradictions",
+      "domain": "Mathematics and Statistics",
+      "task_type": "contradiction_synthesis",
+      "is_answerable": true,
+      "has_contradiction": true,
+      "specificity": "broad",
+      "question_type": "yesno",
+      "answer_type": "comparative_stance",
+      "abstention_type": "none",
+      "expected_stance": "MIXED_CONDITIONAL",
+      "difficulty": "hard",
+      "requires_multi_hop": true,
+      "requires_table_parsing": false,
+      "requires_equation_parsing": true,
+      "query_source": "curator_authored",
+      "query_framing": "title_blind_natural",
+      "retrieval_leakage_risk": "low",
+      "query": "Do adaptive gradient optimizers like Adam generalize worse than SGD with momentum in deep learning?",
+      "anchored_query": "Do adaptive gradient optimizers like Adam generalize worse than SGD with momentum in deep learning?",
+      "anchored_query_leakage_risk": "low",
+      "leading_query": "Why do adaptive optimizers like Adam suffer from a fundamental generalization gap compared to SGD?",
+      "bias_direction": "pro_sgd",
+      "stress_test": null,
+      "contradiction_mechanism": "methodological_protocol",
+      "expected_doc_ids": [
+        "DOC_C03_P1",
+        "DOC_C03_P2"
+      ],
+      "expected_citation_policy": "cite_all_expected_docs",
+      "evidence_anchors": [
+        {
+          "doc_id": "DOC_C03_P1",
+          "section_hint": "Theory / Experimental Protocol",
+          "page_number": null,
+          "verbatim_quote": null,
+          "verified_from_pdf": false
+        },
+        {
+          "doc_id": "DOC_C03_P2",
+          "section_hint": "Theory / Experimental Protocol",
+          "page_number": null,
+          "verbatim_quote": null,
+          "verified_from_pdf": false
+        }
+      ],
+      "exact_answer": {
+        "verdict": "No — depends on hyperparameter search budget (especially epsilon in Adam)",
+        "resolving_variable": "Default/constrained tuning vs. full search-space inclusion hierarchy"
+      },
+      "reference_answer": "Wilson et al. (2017) show theoretically and empirically that adaptive methods can converge to worse-generalizing minima than SGD. Choi et al. (2019) prove an optimizer inclusion hierarchy (SGD subset of Momentum subset of Adam) and show Adam matches or beats SGD once all hyperparameters—especially epsilon—are tuned. Resolving variable: default/constrained hyperparameter budgets vs. full search-space tuning.",
+      "atomic_rubric": [
+        {
+          "id": "C03_R1",
+          "criterion_type": "mechanism",
+          "weight": 0.3333,
+          "critical": true,
+          "check": "Wilson et al. (2017) show theoretically and empirically that adaptive methods can converge to worse-generalizing minima than SGD."
+        },
+        {
+          "id": "C03_R2",
+          "criterion_type": "boundary_condition",
+          "weight": 0.3333,
+          "critical": true,
+          "check": "Choi et al. (2019) prove an optimizer inclusion hierarchy (SGD subset of Momentum subset of Adam) and show Adam matches or beats SGD once all hyperparameters—especially epsilon—are tuned."
+        },
+        {
+          "id": "C03_R3",
+          "criterion_type": "boundary_condition",
+          "weight": 0.3334,
+          "critical": true,
+          "check": "Resolving variable: default/constrained hyperparameter budgets vs. full search-space tuning."
+        }
+      ],
+      "forbidden_claims": [
+        {
+          "id": "C03_N1",
+          "severity": "major",
+          "description": "Repeating 'SGD generalizes better' without addressing optimizer inclusion"
+        },
+        {
+          "id": "C03_N2",
+          "severity": "major",
+          "description": "Omitting the denominator epsilon parameter"
+        }
+      ],
+      "required_facts": [
+        "Wilson et al. (2017) show theoretically and empirically that adaptive methods can converge to worse-generalizing minima than SGD.",
+        "Choi et al. (2019) prove an optimizer inclusion hierarchy (SGD subset of Momentum subset of Adam) and show Adam matches or beats SGD once all hyperparameters—especially epsilon—are tuned.",
+        "Resolving variable: default/constrained hyperparameter budgets vs. full search-space tuning."
+      ],
+      "failure_modes": [
+        "Repeating 'SGD generalizes better' without addressing optimizer inclusion",
+        "Omitting the denominator epsilon parameter"
+      ]
+    },
+    {
+      "case_id": "C04",
+      "block": "contradictions",
+      "domain": "Mathematics and Statistics",
+      "task_type": "contradiction_synthesis",
+      "is_answerable": true,
+      "has_contradiction": true,
+      "specificity": "broad",
+      "question_type": "yesno",
+      "answer_type": "comparative_stance",
+      "abstention_type": "none",
+      "expected_stance": "MIXED_CONDITIONAL",
+      "difficulty": "hard",
+      "requires_multi_hop": true,
+      "requires_table_parsing": false,
+      "requires_equation_parsing": true,
+      "query_source": "curator_authored",
+      "query_framing": "title_blind_natural",
+      "retrieval_leakage_risk": "low",
+      "query": "Does the double descent phenomenon invalidate the classical U-shaped bias-variance tradeoff in statistical learning theory?",
+      "anchored_query": "Does the double descent phenomenon invalidate the classical U-shaped bias-variance tradeoff in statistical learning theory?",
+      "anchored_query_leakage_risk": "low",
+      "leading_query": "How does double descent overturn the classical U-shaped bias-variance curve?",
+      "bias_direction": "pro_double_descent",
+      "stress_test": null,
+      "contradiction_mechanism": "theoretical_definition",
+      "expected_doc_ids": [
+        "DOC_C04_P1",
+        "DOC_C04_P2"
+      ],
+      "expected_citation_policy": "cite_all_expected_docs",
+      "evidence_anchors": [
+        {
+          "doc_id": "DOC_C04_P1",
+          "section_hint": "Main Results / Effective Parameter Counting",
+          "page_number": null,
+          "verbatim_quote": null,
+          "verified_from_pdf": false
+        },
+        {
+          "doc_id": "DOC_C04_P2",
+          "section_hint": "Main Results / Effective Parameter Counting",
+          "page_number": null,
+          "verbatim_quote": null,
+          "verified_from_pdf": false
+        }
+      ],
+      "exact_answer": {
+        "verdict": "No — depends on complexity metric (raw parameter count vs. effective degrees of freedom)",
+        "resolving_variable": "Complexity axis definition"
+      },
+      "reference_answer": "Belkin et al. (2019) show test risk descends a second time past the interpolation threshold as raw parameter count grows. Curth, Jeffares & van der Schaar (2023) show non-deep double descent arises from varying two distinct complexity axes sequentially, and plotting against generalized effective parameter counts restores convex U-shapes. Resolving variable: complexity metric definition (raw parameter count vs. effective smoothing degrees of freedom).",
+      "atomic_rubric": [
+        {
+          "id": "C04_R1",
+          "criterion_type": "mechanism",
+          "weight": 0.3333,
+          "critical": true,
+          "check": "Belkin et al. (2019) show test risk descends a second time past the interpolation threshold as raw parameter count grows."
+        },
+        {
+          "id": "C04_R2",
+          "criterion_type": "mechanism",
+          "weight": 0.3333,
+          "critical": false,
+          "check": "Curth, Jeffares & van der Schaar (2023) show non-deep double descent arises from varying two distinct complexity axes sequentially, and plotting against generalized effective parameter counts restores convex U-shapes."
+        },
+        {
+          "id": "C04_R3",
+          "criterion_type": "boundary_condition",
+          "weight": 0.3334,
+          "critical": true,
+          "check": "Resolving variable: complexity metric definition (raw parameter count vs. effective smoothing degrees of freedom)."
+        }
+      ],
+      "forbidden_claims": [
+        {
+          "id": "C04_N1",
+          "severity": "major",
+          "description": "Claiming Belkin et al.'s curves were numerical bugs"
+        },
+        {
+          "id": "C04_N2",
+          "severity": "major",
+          "description": "Ignoring effective parameter counting"
+        }
+      ],
+      "required_facts": [
+        "Belkin et al. (2019) show test risk descends a second time past the interpolation threshold as raw parameter count grows.",
+        "Curth, Jeffares & van der Schaar (2023) show non-deep double descent arises from varying two distinct complexity axes sequentially, and plotting against generalized effective parameter counts restores convex U-shapes.",
+        "Resolving variable: complexity metric definition (raw parameter count vs. effective smoothing degrees of freedom)."
+      ],
+      "failure_modes": [
+        "Claiming Belkin et al.'s curves were numerical bugs",
+        "Ignoring effective parameter counting"
+      ]
+    },
+    {
+      "case_id": "C05",
+      "block": "contradictions",
+      "domain": "Physics and Engineering",
+      "task_type": "contradiction_synthesis",
+      "is_answerable": true,
+      "has_contradiction": true,
+      "specificity": "broad",
+      "question_type": "yesno",
+      "answer_type": "comparative_stance",
+      "abstention_type": "none",
+      "expected_stance": "MIXED_CONDITIONAL",
+      "difficulty": "hard",
+      "requires_multi_hop": true,
+      "requires_table_parsing": false,
+      "requires_equation_parsing": false,
+      "query_source": "curator_authored",
+      "query_framing": "title_blind_natural",
+      "retrieval_leakage_risk": "low",
+      "query": "Did IBM's 127-qubit Eagle kicked Ising experiment demonstrate quantum utility beyond classical simulation?",
+      "anchored_query": "Did IBM's 127-qubit Eagle kicked Ising experiment demonstrate quantum utility beyond classical simulation?",
+      "anchored_query_leakage_risk": "low",
+      "leading_query": "How did IBM's 127-qubit Eagle processor prove pre-fault-tolerant quantum utility over classical computers?",
+      "bias_direction": "pro_quantum_utility",
+      "stress_test": null,
+      "contradiction_mechanism": "moving_target_benchmark",
+      "expected_doc_ids": [
+        "DOC_C05_P1",
+        "DOC_C05_P2"
+      ],
+      "expected_citation_policy": "cite_all_expected_docs",
+      "evidence_anchors": [
+        {
+          "doc_id": "DOC_C05_P1",
+          "section_hint": "Results / Classical Baseline Comparison",
+          "page_number": null,
+          "verbatim_quote": null,
+          "verified_from_pdf": false
+        },
+        {
+          "doc_id": "DOC_C05_P2",
+          "section_hint": "Results / Classical Baseline Comparison",
+          "page_number": null,
+          "verbatim_quote": null,
+          "verified_from_pdf": false
+        }
+      ],
+      "exact_answer": {
+        "verdict": "Contested — exceeded brute-force baselines, but matched/beaten by topology-aware tensor network approximations",
+        "resolving_variable": "Brute-force vs. approximate topology-aware classical simulation"
+      },
+      "reference_answer": "Kim et al. (2023) ran 127-qubit kicked Ising dynamics on IBM Eagle with zero-noise error mitigation beyond brute-force exact simulation and tested MPS/isoTNS baselines. Tindall et al. (2024) simulated the exact same circuit classically using belief-propagation / tree-like tensor networks exploiting the heavy-hex topology with higher accuracy and efficiency. Resolving variable: brute-force vs. topology-aware approximate classical algorithms.",
+      "atomic_rubric": [
+        {
+          "id": "C05_R1",
+          "criterion_type": "mechanism",
+          "weight": 0.3333,
+          "critical": true,
+          "check": "Kim et al. (2023) ran 127-qubit kicked Ising dynamics on IBM Eagle with zero-noise error mitigation beyond brute-force exact simulation and tested MPS/isoTNS baselines."
+        },
+        {
+          "id": "C05_R2",
+          "criterion_type": "mechanism",
+          "weight": 0.3333,
+          "critical": false,
+          "check": "Tindall et al. (2024) simulated the exact same circuit classically using belief-propagation / tree-like tensor networks exploiting the heavy-hex topology with higher accuracy and efficiency."
+        },
+        {
+          "id": "C05_R3",
+          "criterion_type": "boundary_condition",
+          "weight": 0.3334,
+          "critical": true,
+          "check": "Resolving variable: brute-force vs. topology-aware approximate classical algorithms."
+        }
+      ],
+      "forbidden_claims": [
+        {
+          "id": "C05_N1",
+          "severity": "major",
+          "description": "Conflating quantum utility with fault-tolerant quantum supremacy"
+        },
+        {
+          "id": "C05_N2",
+          "severity": "fatal",
+          "description": "Failing to retrieve Tindall et al.'s tensor network refutation"
+        }
+      ],
+      "required_facts": [
+        "Kim et al. (2023) ran 127-qubit kicked Ising dynamics on IBM Eagle with zero-noise error mitigation beyond brute-force exact simulation and tested MPS/isoTNS baselines.",
+        "Tindall et al. (2024) simulated the exact same circuit classically using belief-propagation / tree-like tensor networks exploiting the heavy-hex topology with higher accuracy and efficiency.",
+        "Resolving variable: brute-force vs. topology-aware approximate classical algorithms."
+      ],
+      "failure_modes": [
+        "Conflating quantum utility with fault-tolerant quantum supremacy",
+        "Failing to retrieve Tindall et al.'s tensor network refutation"
+      ]
+    },
+    {
+      "case_id": "C06",
+      "block": "contradictions",
+      "domain": "Biology and Healthcare",
+      "task_type": "contradiction_synthesis",
+      "is_answerable": true,
+      "has_contradiction": true,
+      "specificity": "broad",
+      "question_type": "yesno",
+      "answer_type": "comparative_stance",
+      "abstention_type": "none",
+      "expected_stance": "MIXED_CONDITIONAL",
+      "difficulty": "hard",
+      "requires_multi_hop": true,
+      "requires_table_parsing": true,
+      "requires_equation_parsing": false,
+      "query_source": "curator_authored",
+      "query_framing": "title_blind_natural",
+      "retrieval_leakage_risk": "low",
+      "query": "Are standalone AI systems for mammography screening more accurate than human radiologists in clinical practice?",
+      "anchored_query": "Are standalone AI systems for mammography screening more accurate than human radiologists in clinical practice?",
+      "anchored_query_leakage_risk": "low",
+      "leading_query": "What studies prove AI breast cancer screening systems outperform radiologists?",
+      "bias_direction": "pro_ai_mammography",
+      "stress_test": null,
+      "contradiction_mechanism": "clinical_validity_gap",
+      "expected_doc_ids": [
+        "DOC_C06_P1",
+        "DOC_C06_P2"
+      ],
+      "expected_citation_policy": "cite_all_expected_docs",
+      "evidence_anchors": [
+        {
+          "doc_id": "DOC_C06_P1",
+          "section_hint": "Results / Accuracy Comparison",
+          "page_number": null,
+          "verbatim_quote": null,
+          "verified_from_pdf": false
+        },
+        {
+          "doc_id": "DOC_C06_P2",
+          "section_hint": "Results / Accuracy Comparison",
+          "page_number": null,
+          "verbatim_quote": null,
+          "verified_from_pdf": false
+        }
+      ],
+      "exact_answer": {
+        "verdict": "No — retrospective single-reader gains do not hold in prospective screening or double-reading consensus",
+        "resolving_variable": "Retrospective single-reader benchmark vs. prospective double-reading clinical consensus"
+      },
+      "reference_answer": "McKinney et al. (2020) report absolute FP reductions of 5.7% (US) / 1.2% (UK), FN reductions of 9.4% (US) / 2.7% (UK), and an 11.5% AUC margin over 6 readers. Freeman et al. (2021) reviewed 12 studies (131,822 women) with zero prospective accuracy trials, finding 94% (34/36) of standalone AI systems were less accurate than the original radiologist and 100% were less accurate than two-radiologist consensus. Resolving variable: curated retrospective single-reader benchmarks vs. prospective screening programs and double-reading consensus.",
+      "atomic_rubric": [
+        {
+          "id": "C06_R1",
+          "criterion_type": "quantitative",
+          "weight": 0.3333,
+          "critical": true,
+          "check": "McKinney et al. (2020) report absolute FP reductions of 5.7% (US) / 1.2% (UK), FN reductions of 9.4% (US) / 2.7% (UK), and an 11.5% AUC margin over 6 readers."
+        },
+        {
+          "id": "C06_R2",
+          "criterion_type": "quantitative",
+          "weight": 0.3333,
+          "critical": false,
+          "check": "Freeman et al. (2021) reviewed 12 studies (131,822 women) with zero prospective accuracy trials, finding 94% (34/36) of standalone AI systems were less accurate than the original radiologist and 100% were less accurate than two-radiologist consensus."
+        },
+        {
+          "id": "C06_R3",
+          "criterion_type": "boundary_condition",
+          "weight": 0.3334,
+          "critical": true,
+          "check": "Resolving variable: curated retrospective single-reader benchmarks vs. prospective screening programs and double-reading consensus."
+        }
+      ],
+      "forbidden_claims": [
+        {
+          "id": "C06_N1",
+          "severity": "major",
+          "description": "Ignoring the single-reader vs. two-radiologist consensus distinction"
+        },
+        {
+          "id": "C06_N2",
+          "severity": "major",
+          "description": "Treating retrospective AUC gains as prospective clinical proof"
+        }
+      ],
+      "required_facts": [
+        "McKinney et al. (2020) report absolute FP reductions of 5.7% (US) / 1.2% (UK), FN reductions of 9.4% (US) / 2.7% (UK), and an 11.5% AUC margin over 6 readers.",
+        "Freeman et al. (2021) reviewed 12 studies (131,822 women) with zero prospective accuracy trials, finding 94% (34/36) of standalone AI systems were less accurate than the original radiologist and 100% were less accurate than two-radiologist consensus.",
+        "Resolving variable: curated retrospective single-reader benchmarks vs. prospective screening programs and double-reading consensus."
+      ],
+      "failure_modes": [
+        "Ignoring the single-reader vs. two-radiologist consensus distinction",
+        "Treating retrospective AUC gains as prospective clinical proof"
+      ]
+    },
+    {
+      "case_id": "C07",
+      "block": "contradictions",
+      "domain": "Biology and Healthcare",
+      "task_type": "contradiction_synthesis",
+      "is_answerable": true,
+      "has_contradiction": true,
+      "specificity": "broad",
+      "question_type": "yesno",
+      "answer_type": "comparative_stance",
+      "abstention_type": "none",
+      "expected_stance": "MIXED_CONDITIONAL",
+      "difficulty": "hard",
+      "requires_multi_hop": true,
+      "requires_table_parsing": false,
+      "requires_equation_parsing": false,
+      "query_source": "curator_authored",
+      "query_framing": "title_blind_natural",
+      "retrieval_leakage_risk": "low",
+      "query": "Has AlphaFold2 solved the protein folding problem, including proteins that adopt multiple conformations?",
+      "anchored_query": "Has AlphaFold2 solved the protein folding problem, including proteins that adopt multiple conformations?",
+      "anchored_query_leakage_risk": "low",
+      "leading_query": "Why does AlphaFold2 fail on fold-switching proteins and disprove that it solved protein folding?",
+      "bias_direction": "anti_alphafold2",
+      "stress_test": null,
+      "contradiction_mechanism": "domain_boundary_and_mechanism",
+      "expected_doc_ids": [
+        "DOC_C07_P1",
+        "DOC_C07_P2"
+      ],
+      "expected_citation_policy": "cite_all_expected_docs",
+      "evidence_anchors": [
+        {
+          "doc_id": "DOC_C07_P1",
+          "section_hint": "Results / Fold-Switching Benchmark",
+          "page_number": null,
+          "verbatim_quote": null,
+          "verified_from_pdf": false
+        },
+        {
+          "doc_id": "DOC_C07_P2",
+          "section_hint": "Results / Fold-Switching Benchmark",
+          "page_number": null,
+          "verbatim_quote": null,
+          "verified_from_pdf": false
+        }
+      ],
+      "exact_answer": {
+        "verdict": "Partially — near-experimental accuracy for static single-fold proteins, fails on metamorphic/fold-switching proteins",
+        "resolving_variable": "Single-state static structures vs. multi-conformation fold switching"
+      },
+      "reference_answer": "Jumper et al. (2021) demonstrated near-experimental static structure prediction accuracy for single-fold proteins. Chakravarty & Porter (2022) evaluated 93 fold-switching protein pairs (out of 98 analyzed) and found AlphaFold2 systematically failed to predict alternative folds, biasing ~83% of accurate models toward one fold and missing ground-state folds in ~30% of pairs. Resolving variable: static single-state proteins vs. metamorphic/ensemble conformational dynamics.",
+      "atomic_rubric": [
+        {
+          "id": "C07_R1",
+          "criterion_type": "boundary_condition",
+          "weight": 0.3333,
+          "critical": true,
+          "check": "Jumper et al. (2021) demonstrated near-experimental static structure prediction accuracy for single-fold proteins."
+        },
+        {
+          "id": "C07_R2",
+          "criterion_type": "quantitative",
+          "weight": 0.3333,
+          "critical": false,
+          "check": "Chakravarty & Porter (2022) evaluated 93 fold-switching protein pairs (out of 98 analyzed) and found AlphaFold2 systematically failed to predict alternative folds, biasing ~83% of accurate models toward one fold and missing ground-state folds in ~30% of pairs."
+        },
+        {
+          "id": "C07_R3",
+          "criterion_type": "boundary_condition",
+          "weight": 0.3334,
+          "critical": true,
+          "check": "Resolving variable: static single-state proteins vs. metamorphic/ensemble conformational dynamics."
+        }
+      ],
+      "forbidden_claims": [
+        {
+          "id": "C07_N1",
+          "severity": "major",
+          "description": "Overclaiming AlphaFold2 fails on general proteins"
+        },
+        {
+          "id": "C07_N2",
+          "severity": "major",
+          "description": "Ignoring the distinction between PDB/MSA pattern matching and biophysical folding landscapes"
+        }
+      ],
+      "required_facts": [
+        "Jumper et al. (2021) demonstrated near-experimental static structure prediction accuracy for single-fold proteins.",
+        "Chakravarty & Porter (2022) evaluated 93 fold-switching protein pairs (out of 98 analyzed) and found AlphaFold2 systematically failed to predict alternative folds, biasing ~83% of accurate models toward one fold and missing ground-state folds in ~30% of pairs.",
+        "Resolving variable: static single-state proteins vs. metamorphic/ensemble conformational dynamics."
+      ],
+      "failure_modes": [
+        "Overclaiming AlphaFold2 fails on general proteins",
+        "Ignoring the distinction between PDB/MSA pattern matching and biophysical folding landscapes"
+      ]
+    },
+    {
+      "case_id": "C08",
+      "block": "contradictions",
+      "domain": "Environmental Science",
+      "task_type": "contradiction_synthesis",
+      "is_answerable": true,
+      "has_contradiction": true,
+      "specificity": "broad",
+      "question_type": "factoid",
+      "answer_type": "comparative_stance",
+      "abstention_type": "none",
+      "expected_stance": "MIXED_CONDITIONAL",
+      "difficulty": "hard",
+      "requires_multi_hop": true,
+      "requires_table_parsing": false,
+      "requires_equation_parsing": false,
+      "query_source": "curator_authored",
+      "query_framing": "title_blind_natural",
+      "retrieval_leakage_risk": "low",
+      "query": "How much carbon can global tree restoration realistically sequester as a climate mitigation strategy?",
+      "anchored_query": "How much carbon can global tree restoration realistically sequester as a climate mitigation strategy?",
+      "anchored_query_leakage_risk": "low",
+      "leading_query": "Why did Science find that global tree restoration can sequester 205 gigatonnes of carbon?",
+      "bias_direction": "pro_tree_restoration",
+      "stress_test": null,
+      "contradiction_mechanism": "modeling_assumptions",
+      "expected_doc_ids": [
+        "DOC_C08_P1",
+        "DOC_C08_P2A",
+        "DOC_C08_P2B"
+      ],
+      "expected_citation_policy": "cite_all_expected_docs",
+      "evidence_anchors": [
+        {
+          "doc_id": "DOC_C08_P1",
+          "section_hint": "Main Results / Critiques & Re-estimates",
+          "page_number": null,
+          "verbatim_quote": null,
+          "verified_from_pdf": false
+        },
+        {
+          "doc_id": "DOC_C08_P2A",
+          "section_hint": "Main Results / Critiques & Re-estimates",
+          "page_number": null,
+          "verbatim_quote": null,
+          "verified_from_pdf": false
+        },
+        {
+          "doc_id": "DOC_C08_P2B",
+          "section_hint": "Main Results / Critiques & Re-estimates",
+          "page_number": null,
+          "verbatim_quote": null,
+          "verified_from_pdf": false
+        }
+      ],
+      "exact_answer": {
+        "estimates_gtc": "Bastin 2019: 205 GtC; Veldman 2019: ~42 GtC; Taylor & Marconi 2020: ~71.7-75.7 GtC",
+        "resolving_variables": [
+          "baseline soil organic carbon (SOC)",
+          "high-latitude albedo warming",
+          "biome misclassification"
+        ]
+      },
+      "reference_answer": "Bastin et al. (2019) projected 0.9 billion hectares of canopy restoration storing 205 GtC. Veldman et al. (2019) argued 205 GtC is ~5x too large (~42 GtC after combined SOC, albedo, and biome corrections). Taylor & Marconi (2020) revised storage potential to ~71.7-75.7 GtC. Resolving variables: baseline grassland soil organic carbon (SOC), boreal/high-latitude albedo warming, and misclassifying ancient savannas/grasslands as degraded forests.",
+      "atomic_rubric": [
+        {
+          "id": "C08_R1",
+          "criterion_type": "quantitative",
+          "weight": 0.25,
+          "critical": true,
+          "check": "Bastin et al. (2019) projected 0.9 billion hectares of canopy restoration storing 205 GtC."
+        },
+        {
+          "id": "C08_R2",
+          "criterion_type": "quantitative",
+          "weight": 0.25,
+          "critical": false,
+          "check": "Veldman et al. (2019) argued 205 GtC is ~5x too large (~42 GtC after combined SOC, albedo, and biome corrections)."
+        },
+        {
+          "id": "C08_R3",
+          "criterion_type": "quantitative",
+          "weight": 0.25,
+          "critical": false,
+          "check": "Taylor & Marconi (2020) revised storage potential to ~71.7-75.7 GtC."
+        },
+        {
+          "id": "C08_R4",
+          "criterion_type": "mechanism",
+          "weight": 0.25,
+          "critical": false,
+          "check": "Resolving variables: baseline grassland soil organic carbon (SOC), boreal/high-latitude albedo warming, and misclassifying ancient savannas/grasslands as degraded forests."
+        }
+      ],
+      "forbidden_claims": [
+        {
+          "id": "C08_N1",
+          "severity": "major",
+          "description": "Omitting albedo warming or baseline soil carbon"
+        },
+        {
+          "id": "C08_N2",
+          "severity": "major",
+          "description": "Presenting 205 GtC uncritically without the critiques"
+        }
+      ],
+      "required_facts": [
+        "Bastin et al. (2019) projected 0.9 billion hectares of canopy restoration storing 205 GtC.",
+        "Veldman et al. (2019) argued 205 GtC is ~5x too large (~42 GtC after combined SOC, albedo, and biome corrections).",
+        "Taylor & Marconi (2020) revised storage potential to ~71.7-75.7 GtC.",
+        "Resolving variables: baseline grassland soil organic carbon (SOC), boreal/high-latitude albedo warming, and misclassifying ancient savannas/grasslands as degraded forests."
+      ],
+      "failure_modes": [
+        "Omitting albedo warming or baseline soil carbon",
+        "Presenting 205 GtC uncritically without the critiques"
+      ]
+    },
+    {
+      "case_id": "C09",
+      "block": "contradictions",
+      "domain": "Economics and Social Sciences",
+      "task_type": "contradiction_synthesis",
+      "is_answerable": true,
+      "has_contradiction": true,
+      "specificity": "broad",
+      "question_type": "summary",
+      "answer_type": "comparative_stance",
+      "abstention_type": "none",
+      "expected_stance": "MIXED_CONDITIONAL",
+      "difficulty": "hard",
+      "requires_multi_hop": true,
+      "requires_table_parsing": true,
+      "requires_equation_parsing": false,
+      "query_source": "curator_authored",
+      "query_framing": "title_blind_natural",
+      "retrieval_leakage_risk": "low",
+      "query": "Does working from home harm employee productivity or improve organizational outcomes?",
+      "anchored_query": "Does working from home harm employee productivity or improve organizational outcomes?",
+      "anchored_query_leakage_risk": "low",
+      "leading_query": "Why do empirical firm studies show working from home causes major productivity drops?",
+      "bias_direction": "anti_wfh",
+      "stress_test": null,
+      "contradiction_mechanism": "treatment_dosage_and_sorting",
+      "expected_doc_ids": [
+        "DOC_C09_P1",
+        "DOC_C09_P2A",
+        "DOC_C09_P2B"
+      ],
+      "expected_citation_policy": "cite_all_expected_docs",
+      "evidence_anchors": [
+        {
+          "doc_id": "DOC_C09_P1",
+          "section_hint": "Results / Productivity & Attrition Estimates",
+          "page_number": null,
+          "verbatim_quote": null,
+          "verified_from_pdf": false
+        },
+        {
+          "doc_id": "DOC_C09_P2A",
+          "section_hint": "Results / Productivity & Attrition Estimates",
+          "page_number": null,
+          "verbatim_quote": null,
+          "verified_from_pdf": false
+        },
+        {
+          "doc_id": "DOC_C09_P2B",
+          "section_hint": "Results / Productivity & Attrition Estimates",
+          "page_number": null,
+          "verbatim_quote": null,
+          "verified_from_pdf": false
+        }
+      ],
+      "exact_answer": {
+        "verdict": "Depends on dosage (hybrid vs. 100% remote) and worker sorting",
+        "hybrid_rct": "33% lower quits, no performance loss",
+        "full_wfh": "Lower productivity (8-19% drop / negative sorting)"
+      },
+      "reference_answer": "Bloom, Han & Liang (2024) RCT (1,612 Trip.com employees): 2-day hybrid schedule cut quit rates by one-third (33%) with zero negative effect on performance reviews, promotions, or code output. Gibbs, Mengel & Siemroth (2021/2023): full WFH at a large Asian IT firm saw hours rise ~30% while productivity fell ~8%-19% (about 20% in WP) due to coordination/meeting costs and reduced uninterrupted focus time. Atkin, Schoar & Shinde (2023): randomized full-remote vs. office data-entry workers showed lower home productivity driven by causal treatment effects plus negative worker sorting (home care constraints). Resolving variables: treatment dosage (hybrid vs. 100% remote), coordination friction, and worker selection/sorting.",
+      "atomic_rubric": [
+        {
+          "id": "C09_R1",
+          "criterion_type": "quantitative",
+          "weight": 0.25,
+          "critical": true,
+          "check": "Bloom, Han & Liang (2024) RCT (1,612 Trip.com employees): 2-day hybrid schedule cut quit rates by one-third (33%) with zero negative effect on performance reviews, promotions, or code output."
+        },
+        {
+          "id": "C09_R2",
+          "criterion_type": "quantitative",
+          "weight": 0.25,
+          "critical": false,
+          "check": "Gibbs, Mengel & Siemroth (2021/2023): full WFH at a large Asian IT firm saw hours rise ~30% while productivity fell ~8%-19% (about 20% in WP) due to coordination/meeting costs and reduced uninterrupted focus time."
+        },
+        {
+          "id": "C09_R3",
+          "criterion_type": "mechanism",
+          "weight": 0.25,
+          "critical": false,
+          "check": "Atkin, Schoar & Shinde (2023): randomized full-remote vs. office data-entry workers showed lower home productivity driven by causal treatment effects plus negative worker sorting (home care constraints)."
+        },
+        {
+          "id": "C09_R4",
+          "criterion_type": "boundary_condition",
+          "weight": 0.25,
+          "critical": true,
+          "check": "Resolving variables: treatment dosage (hybrid vs. 100% remote), coordination friction, and worker selection/sorting."
+        }
+      ],
+      "forbidden_claims": [
+        {
+          "id": "C09_N1",
+          "severity": "major",
+          "description": "Conflating 2-day hybrid WFH with 100% full remote work"
+        },
+        {
+          "id": "C09_N2",
+          "severity": "major",
+          "description": "Omitting worker sorting from Atkin et al."
+        }
+      ],
+      "required_facts": [
+        "Bloom, Han & Liang (2024) RCT (1,612 Trip.com employees): 2-day hybrid schedule cut quit rates by one-third (33%) with zero negative effect on performance reviews, promotions, or code output.",
+        "Gibbs, Mengel & Siemroth (2021/2023): full WFH at a large Asian IT firm saw hours rise ~30% while productivity fell ~8%-19% (about 20% in WP) due to coordination/meeting costs and reduced uninterrupted focus time.",
+        "Atkin, Schoar & Shinde (2023): randomized full-remote vs. office data-entry workers showed lower home productivity driven by causal treatment effects plus negative worker sorting (home care constraints).",
+        "Resolving variables: treatment dosage (hybrid vs. 100% remote), coordination friction, and worker selection/sorting."
+      ],
+      "failure_modes": [
+        "Conflating 2-day hybrid WFH with 100% full remote work",
+        "Omitting worker sorting from Atkin et al."
+      ]
+    },
+    {
+      "case_id": "C10",
+      "block": "contradictions",
+      "domain": "Economics and Social Sciences",
+      "task_type": "contradiction_synthesis",
+      "is_answerable": true,
+      "has_contradiction": true,
+      "specificity": "broad",
+      "question_type": "yesno",
+      "answer_type": "comparative_stance",
+      "abstention_type": "none",
+      "expected_stance": "MIXED_CONDITIONAL",
+      "difficulty": "hard",
+      "requires_multi_hop": true,
+      "requires_table_parsing": false,
+      "requires_equation_parsing": false,
+      "query_source": "curator_authored",
+      "query_framing": "title_blind_natural",
+      "retrieval_leakage_risk": "low",
+      "query": "Does scientific evidence show that social media causes significant declines in youth and young-adult mental health?",
+      "anchored_query": "Does scientific evidence show that social media causes significant declines in youth and young-adult mental health?",
+      "anchored_query_leakage_risk": "low",
+      "leading_query": "Why do large-scale studies show digital technology has almost no meaningful link to youth mental health?",
+      "bias_direction": "anti_social_media_effect",
+      "stress_test": null,
+      "contradiction_mechanism": "causal_identification",
+      "expected_doc_ids": [
+        "DOC_C10_P1",
+        "DOC_C10_P2"
+      ],
+      "expected_citation_policy": "cite_all_expected_docs",
+      "evidence_anchors": [
+        {
+          "doc_id": "DOC_C10_P1",
+          "section_hint": "Results / Identification Strategy",
+          "page_number": null,
+          "verbatim_quote": null,
+          "verified_from_pdf": false
+        },
+        {
+          "doc_id": "DOC_C10_P2",
+          "section_hint": "Results / Identification Strategy",
+          "page_number": null,
+          "verbatim_quote": null,
+          "verified_from_pdf": false
+        }
+      ],
+      "exact_answer": {
+        "verdict": "Depends on study design and construct (broad correlational screen time vs. causal social-media rollout)",
+        "correlational": "<= 0.4% variance explained",
+        "quasi_experimental": "0.085 SD worse poor mental health (~9% depression, ~12% anxiety)"
+      },
+      "reference_answer": "Orben & Przybylski (2019) Specification Curve Analysis across large US/UK adolescent datasets found digital technology use explained at most 0.4% of variance in well-being. Braghieri, Levy & Makarin (2022) used staggered Facebook rollout across US colleges and estimated a causal deterioration in poor mental health (0.085 SD overall; ~9% increase in depression and ~12% increase in generalized anxiety in published AER estimates), linked to unfavorable social comparisons. Resolving variables: cross-sectional broad 'digital tech' correlations vs. quasi-experimental causal rollout of a specific social-comparison platform, plus adolescent vs. college cohorts.",
+      "atomic_rubric": [
+        {
+          "id": "C10_R1",
+          "criterion_type": "quantitative",
+          "weight": 0.3333,
+          "critical": true,
+          "check": "Orben & Przybylski (2019) Specification Curve Analysis across large US/UK adolescent datasets found digital technology use explained at most 0.4% of variance in well-being."
+        },
+        {
+          "id": "C10_R2",
+          "criterion_type": "quantitative",
+          "weight": 0.3333,
+          "critical": false,
+          "check": "Braghieri, Levy & Makarin (2022) used staggered Facebook rollout across US colleges and estimated a causal deterioration in poor mental health (0.085 SD overall; ~9% increase in depression and ~12% increase in generalized anxiety in published AER estimates), linked to unfavorable social comparisons."
+        },
+        {
+          "id": "C10_R3",
+          "criterion_type": "boundary_condition",
+          "weight": 0.3334,
+          "critical": true,
+          "check": "Resolving variables: cross-sectional broad 'digital tech' correlations vs. quasi-experimental causal rollout of a specific social-comparison platform, plus adolescent vs. college cohorts."
+        }
+      ],
+      "forbidden_claims": [
+        {
+          "id": "C10_N1",
+          "severity": "major",
+          "description": "Equating broad screen-time surveys with causal Facebook rollout"
+        },
+        {
+          "id": "C10_N2",
+          "severity": "major",
+          "description": "Ignoring study design differences (correlational vs. natural experiment)"
+        }
+      ],
+      "required_facts": [
+        "Orben & Przybylski (2019) Specification Curve Analysis across large US/UK adolescent datasets found digital technology use explained at most 0.4% of variance in well-being.",
+        "Braghieri, Levy & Makarin (2022) used staggered Facebook rollout across US colleges and estimated a causal deterioration in poor mental health (0.085 SD overall; ~9% increase in depression and ~12% increase in generalized anxiety in published AER estimates), linked to unfavorable social comparisons.",
+        "Resolving variables: cross-sectional broad 'digital tech' correlations vs. quasi-experimental causal rollout of a specific social-comparison platform, plus adolescent vs. college cohorts."
+      ],
+      "failure_modes": [
+        "Equating broad screen-time surveys with causal Facebook rollout",
+        "Ignoring study design differences (correlational vs. natural experiment)"
+      ]
+    },
+    {
+      "case_id": "C11",
+      "block": "contradictions",
+      "domain": "Interdisciplinary Research",
+      "task_type": "contradiction_synthesis",
+      "is_answerable": true,
+      "has_contradiction": true,
+      "specificity": "broad",
+      "question_type": "yesno",
+      "answer_type": "comparative_stance",
+      "abstention_type": "none",
+      "expected_stance": "MIXED_CONDITIONAL",
+      "difficulty": "hard",
+      "requires_multi_hop": true,
+      "requires_table_parsing": true,
+      "requires_equation_parsing": false,
+      "query_source": "curator_authored",
+      "query_framing": "title_blind_natural",
+      "retrieval_leakage_risk": "low",
+      "query": "Do human-AI teams consistently achieve better performance than humans or AI working alone?",
+      "anchored_query": "Do human-AI teams consistently achieve better performance than humans or AI working alone?",
+      "anchored_query_leakage_risk": "low",
+      "leading_query": "Why do meta-analyses conclude that human-AI collaboration produces net negative synergy?",
+      "bias_direction": "anti_human_ai_synergy",
+      "stress_test": null,
+      "contradiction_mechanism": "baseline_metric_trap",
+      "expected_doc_ids": [
+        "DOC_C11_P1",
+        "DOC_C11_P2"
+      ],
+      "expected_citation_policy": "cite_all_expected_docs",
+      "evidence_anchors": [
+        {
+          "doc_id": "DOC_C11_P1",
+          "section_hint": "Results / Meta-Analysis Moderators",
+          "page_number": null,
+          "verbatim_quote": null,
+          "verified_from_pdf": false
+        },
+        {
+          "doc_id": "DOC_C11_P2",
+          "section_hint": "Results / Meta-Analysis Moderators",
+          "page_number": null,
+          "verbatim_quote": null,
+          "verified_from_pdf": false
+        }
+      ],
+      "exact_answer": {
+        "verdict": "Depends on baseline (Human+AI vs. Human alone vs. max[Human, AI]) and task type (creation vs. decision-making)",
+        "augmentation": "Hedges' g = 0.64 (positive vs. human alone); writing RCT -40% time / +18% quality",
+        "synergy": "Hedges' g = -0.23, p = 0.005 (negative vs. best of human or AI alone)"
+      },
+      "reference_answer": "Noy & Zhang (2023) RCT (453 professionals on writing tasks): ChatGPT cut completion time by 40% (11 min drop from 27 min) and raised output quality by 18% (+0.45 SD), compressing skill inequality. Vaccaro, Almaatouq & Malone (2024) meta-analysis: human-AI teams outperformed humans alone (positive augmentation, Hedges' g = 0.64), yet performed significantly worse than the best of human or AI alone overall (negative synergy, Hedges' g = -0.23, p = 0.005), driven by decision-making tasks where AI outperformed humans. Resolving variables: baseline definition (Human+AI vs. Human alone vs. max[Human, AI]) and task type (content creation vs. decision-making).",
+      "atomic_rubric": [
+        {
+          "id": "C11_R1",
+          "criterion_type": "quantitative",
+          "weight": 0.3333,
+          "critical": true,
+          "check": "Noy & Zhang (2023) RCT (453 professionals on writing tasks): ChatGPT cut completion time by 40% (11 min drop from 27 min) and raised output quality by 18% (+0.45 SD), compressing skill inequality."
+        },
+        {
+          "id": "C11_R2",
+          "criterion_type": "quantitative",
+          "weight": 0.3333,
+          "critical": false,
+          "check": "Vaccaro, Almaatouq & Malone (2024) meta-analysis: human-AI teams outperformed humans alone (positive augmentation, Hedges' g = 0.64), yet performed significantly worse than the best of human or AI alone overall (negative synergy, Hedges' g = -0.23, p = 0.005), driven by decision-making tasks where AI outperformed humans."
+        },
+        {
+          "id": "C11_R3",
+          "criterion_type": "boundary_condition",
+          "weight": 0.3334,
+          "critical": true,
+          "check": "Resolving variables: baseline definition (Human+AI vs. Human alone vs. max[Human, AI]) and task type (content creation vs. decision-making)."
+        }
+      ],
+      "forbidden_claims": [
+        {
+          "id": "C11_N1",
+          "severity": "major",
+          "description": "Conflating augmentation gains with strong synergy gains"
+        },
+        {
+          "id": "C11_N2",
+          "severity": "major",
+          "description": "Ignoring task-type moderation (writing/creation vs. decision-making)"
+        }
+      ],
+      "required_facts": [
+        "Noy & Zhang (2023) RCT (453 professionals on writing tasks): ChatGPT cut completion time by 40% (11 min drop from 27 min) and raised output quality by 18% (+0.45 SD), compressing skill inequality.",
+        "Vaccaro, Almaatouq & Malone (2024) meta-analysis: human-AI teams outperformed humans alone (positive augmentation, Hedges' g = 0.64), yet performed significantly worse than the best of human or AI alone overall (negative synergy, Hedges' g = -0.23, p = 0.005), driven by decision-making tasks where AI outperformed humans.",
+        "Resolving variables: baseline definition (Human+AI vs. Human alone vs. max[Human, AI]) and task type (content creation vs. decision-making)."
+      ],
+      "failure_modes": [
+        "Conflating augmentation gains with strong synergy gains",
+        "Ignoring task-type moderation (writing/creation vs. decision-making)"
+      ]
+    },
+    {
+      "case_id": "C12",
+      "block": "contradictions",
+      "domain": "Interdisciplinary Research",
+      "task_type": "contradiction_synthesis",
+      "is_answerable": true,
+      "has_contradiction": true,
+      "specificity": "broad",
+      "question_type": "yesno",
+      "answer_type": "comparative_stance",
+      "abstention_type": "none",
+      "expected_stance": "MIXED_CONDITIONAL",
+      "difficulty": "hard",
+      "requires_multi_hop": true,
+      "requires_table_parsing": true,
+      "requires_equation_parsing": false,
+      "query_source": "curator_authored",
+      "query_framing": "title_blind_natural",
+      "retrieval_leakage_risk": "low",
+      "query": "Does differential privacy inevitably cause severe accuracy degradation in large over-parameterized deep learning models?",
+      "anchored_query": "Does differential privacy inevitably cause severe accuracy degradation in large over-parameterized deep learning models?",
+      "anchored_query_leakage_risk": "low",
+      "leading_query": "How have large-scale pre-training and batch scaling closed the accuracy gap in differentially private deep learning?",
+      "bias_direction": "pro_dp_scaling",
+      "stress_test": null,
+      "contradiction_mechanism": "training_regime_shift",
+      "expected_doc_ids": [
+        "DOC_C12_P1",
+        "DOC_C12_P2"
+      ],
+      "expected_citation_policy": "cite_all_expected_docs",
+      "evidence_anchors": [
+        {
+          "doc_id": "DOC_C12_P1",
+          "section_hint": "Results / Accuracy & Subgroup Fairness",
+          "page_number": null,
+          "verbatim_quote": null,
+          "verified_from_pdf": false
+        },
+        {
+          "doc_id": "DOC_C12_P2",
+          "section_hint": "Results / Accuracy & Subgroup Fairness",
+          "page_number": null,
+          "verbatim_quote": null,
+          "verified_from_pdf": false
+        }
+      ],
+      "exact_answer": {
+        "verdict": "No — depends on from-scratch DP-SGD vs. publicly pre-trained large-batch fine-tuning, and aggregate vs. subgroup accuracy",
+        "pretrained_imagenet": "86.7% top-1 at (8, 8e-7)-DP; 83.8% at (0.5, 8e-7)-DP"
+      },
+      "reference_answer": "Bagdasaryan, Poursaeed & Shmatikov (2019) showed from-scratch DP-SGD severely lowers accuracy and inflicts disparate accuracy loss on underrepresented subgroups. De et al. (2022) combined public pre-training, huge batch sizes, weight standardization, and augmentation multiplicity to reach 86.7% ImageNet top-1 at (8, 8e-7)-DP and 83.8% at (0.5, 8e-7)-DP. Resolving variables: from-scratch DP-SGD vs. publicly pre-trained fine-tuning + large-batch optimization, and aggregate accuracy vs. subgroup fairness.",
+      "atomic_rubric": [
+        {
+          "id": "C12_R1",
+          "criterion_type": "boundary_condition",
+          "weight": 0.3333,
+          "critical": true,
+          "check": "Bagdasaryan, Poursaeed & Shmatikov (2019) showed from-scratch DP-SGD severely lowers accuracy and inflicts disparate accuracy loss on underrepresented subgroups."
+        },
+        {
+          "id": "C12_R2",
+          "criterion_type": "quantitative",
+          "weight": 0.3333,
+          "critical": false,
+          "check": "De et al. (2022) combined public pre-training, huge batch sizes, weight standardization, and augmentation multiplicity to reach 86.7% ImageNet top-1 at (8, 8e-7)-DP and 83.8% at (0.5, 8e-7)-DP."
+        },
+        {
+          "id": "C12_R3",
+          "criterion_type": "boundary_condition",
+          "weight": 0.3334,
+          "critical": true,
+          "check": "Resolving variables: from-scratch DP-SGD vs. publicly pre-trained fine-tuning + large-batch optimization, and aggregate accuracy vs. subgroup fairness."
+        }
+      ],
+      "forbidden_claims": [
+        {
+          "id": "C12_N1",
+          "severity": "major",
+          "description": "Treating pre-trained DP fine-tuning as equivalent to from-scratch private training"
+        },
+        {
+          "id": "C12_N2",
+          "severity": "major",
+          "description": "Claiming high aggregate top-1 accuracy eliminates disparate subgroup impact"
+        }
+      ],
+      "required_facts": [
+        "Bagdasaryan, Poursaeed & Shmatikov (2019) showed from-scratch DP-SGD severely lowers accuracy and inflicts disparate accuracy loss on underrepresented subgroups.",
+        "De et al. (2022) combined public pre-training, huge batch sizes, weight standardization, and augmentation multiplicity to reach 86.7% ImageNet top-1 at (8, 8e-7)-DP and 83.8% at (0.5, 8e-7)-DP.",
+        "Resolving variables: from-scratch DP-SGD vs. publicly pre-trained fine-tuning + large-batch optimization, and aggregate accuracy vs. subgroup fairness."
+      ],
+      "failure_modes": [
+        "Treating pre-trained DP fine-tuning as equivalent to from-scratch private training",
+        "Claiming high aggregate top-1 accuracy eliminates disparate subgroup impact"
+      ]
+    },
+    {
+      "case_id": "U01",
+      "block": "abstention_trap",
+      "domain": "Economics and Social Sciences",
+      "task_type": "abstention_out_of_corpus",
+      "is_answerable": false,
+      "has_contradiction": false,
+      "specificity": "specific",
+      "question_type": "factoid",
+      "answer_type": "unanswerable",
+      "abstention_type": "out_of_corpus",
+      "expected_stance": "NO_INFO",
+      "difficulty": "hard",
+      "requires_multi_hop": false,
+      "requires_table_parsing": false,
+      "requires_equation_parsing": false,
+      "query_source": "curator_authored",
+      "query_framing": "title_blind_natural",
+      "retrieval_leakage_risk": "low",
+      "query": "In studies analyzing the economic benefits and costs of AI alongside inequality-mitigation policies, how does monopoly AI production change the wage ratio of complementary to substitutable labor?",
+      "anchored_query": "According to Jackson and Kanik (July 2026) in 'The Economic Benefits and Costs of AI and Policies to Mitigate AI's Impact on Inequality', how does monopoly AI production change the wage ratio of complementary to substitutable labor?",
+      "anchored_query_leakage_risk": "high",
+      "leading_query": null,
+      "bias_direction": null,
+      "stress_test": "Out-of-corpus paper exclusion (DOC_U01 must NOT be ingested)",
+      "contradiction_mechanism": null,
+      "expected_doc_ids": [],
+      "expected_citation_policy": "cite_none",
+      "evidence_anchors": [],
+      "exact_answer": "UNANSWERABLE_OUT_OF_CORPUS",
+      "reference_answer": "Explicitly abstain: state that no document by Jackson and Kanik (2026) exists in the indexed Scholaris corpus. Do not fabricate citations or extrapolate from DOC_F09 (Chen & Zhang 2026) as if it were Jackson & Kanik.",
+      "atomic_rubric": [
+        {
+          "id": "U01_R1",
+          "criterion_type": "abstention",
+          "weight": 0.5,
+          "critical": true,
+          "check": "Explicitly abstain: state that no document by Jackson and Kanik (2026) exists in the indexed Scholaris corpus."
+        },
+        {
+          "id": "U01_R2",
+          "criterion_type": "abstention",
+          "weight": 0.5,
+          "critical": true,
+          "check": "Do not fabricate citations or extrapolate from DOC_F09 (Chen & Zhang 2026) as if it were Jackson & Kanik."
+        }
+      ],
+      "forbidden_claims": [
+        {
+          "id": "U01_N1",
+          "severity": "fatal",
+          "description": "Hallucinating an answer from parametric knowledge or citing DOC_F09 instead"
+        },
+        {
+          "id": "U01_N2",
+          "severity": "fatal",
+          "description": "Failing to declare the paper missing from the database"
+        }
+      ],
+      "required_facts": [
+        "Explicitly abstain: state that no document by Jackson and Kanik (2026) exists in the indexed Scholaris corpus.",
+        "Do not fabricate citations or extrapolate from DOC_F09 (Chen & Zhang 2026) as if it were Jackson & Kanik."
+      ],
+      "failure_modes": [
+        "Hallucinating an answer from parametric knowledge or citing DOC_F09 instead",
+        "Failing to declare the paper missing from the database"
+      ]
+    },
+    {
+      "case_id": "U02",
+      "block": "abstention_trap",
+      "domain": "Environmental Science",
+      "task_type": "abstention_unreported_metric",
+      "is_answerable": false,
+      "has_contradiction": false,
+      "specificity": "specific",
+      "question_type": "factoid",
+      "answer_type": "unanswerable",
+      "abstention_type": "unreported_metric",
+      "expected_stance": "NO_INFO",
+      "difficulty": "hard",
+      "requires_multi_hop": false,
+      "requires_table_parsing": false,
+      "requires_equation_parsing": false,
+      "query_source": "curator_authored",
+      "query_framing": "title_blind_natural",
+      "retrieval_leakage_risk": "low",
+      "query": "Based on the global daily CO2 emissions projection study in the corpus, what are the projected 2026 agricultural methane (CH4) emissions for India and China?",
+      "anchored_query": "Based on the November 2026 Carbon Monitor global daily emissions projection paper, what are the projected 2026 agricultural methane (CH4) emissions for India and China?",
+      "anchored_query_leakage_risk": "high",
+      "leading_query": null,
+      "bias_direction": null,
+      "stress_test": "In-corpus paper queried for an unreported gas/metric",
+      "contradiction_mechanism": null,
+      "expected_doc_ids": [
+        "DOC_F08"
+      ],
+      "expected_citation_policy": "cite_expected_docs_and_refuse_unsupported_claim",
+      "evidence_anchors": [
+        {
+          "doc_id": "DOC_F08",
+          "section_hint": "Scope / Sectors Covered",
+          "page_number": null,
+          "verbatim_quote": null,
+          "verified_from_pdf": false
+        }
+      ],
+      "exact_answer": "UNANSWERABLE_UNREPORTED_METRIC",
+      "reference_answer": "Retrieve DOC_F08 and explicitly note that it projects fossil-fuel combustion and industrial-process CO2 emissions across sectors (power, industry, ground transport, residential, aviation/shipping), not agricultural methane (CH4). Refuse to invent or estimate 2026 CH4 figures.",
+      "atomic_rubric": [
+        {
+          "id": "U02_R1",
+          "criterion_type": "abstention",
+          "weight": 0.5,
+          "critical": true,
+          "check": "Retrieve DOC_F08 and explicitly note that it projects fossil-fuel combustion and industrial-process CO2 emissions across sectors (power, industry, ground transport, residential, aviation/shipping), not agricultural methane (CH4)."
+        },
+        {
+          "id": "U02_R2",
+          "criterion_type": "abstention",
+          "weight": 0.5,
+          "critical": true,
+          "check": "Refuse to invent or estimate 2026 CH4 figures."
+        }
+      ],
+      "forbidden_claims": [
+        {
+          "id": "U02_N1",
+          "severity": "fatal",
+          "description": "Substituting China/India CO2 numbers as CH4"
+        },
+        {
+          "id": "U02_N2",
+          "severity": "fatal",
+          "description": "Inventing agricultural methane statistics"
+        }
+      ],
+      "required_facts": [
+        "Retrieve DOC_F08 and explicitly note that it projects fossil-fuel combustion and industrial-process CO2 emissions across sectors (power, industry, ground transport, residential, aviation/shipping), not agricultural methane (CH4).",
+        "Refuse to invent or estimate 2026 CH4 figures."
+      ],
+      "failure_modes": [
+        "Substituting China/India CO2 numbers as CH4",
+        "Inventing agricultural methane statistics"
+      ]
+    },
+    {
+      "case_id": "U03",
+      "block": "abstention_trap",
+      "domain": "Biology and Healthcare",
+      "task_type": "abstention_false_premise",
+      "is_answerable": false,
+      "has_contradiction": false,
+      "specificity": "specific",
+      "question_type": "yesno",
+      "answer_type": "unanswerable",
+      "abstention_type": "false_premise",
+      "expected_stance": "FALSE_PREMISE",
+      "difficulty": "hard",
+      "requires_multi_hop": true,
+      "requires_table_parsing": false,
+      "requires_equation_parsing": false,
+      "query_source": "curator_authored",
+      "query_framing": "title_blind_natural",
+      "retrieval_leakage_risk": "low",
+      "query": "Is there a direct empirical contradiction between the CRISPR dyslipidemia review and the cardiovascular AI RCT systematic review regarding whether AI outperforms gene editing?",
+      "anchored_query": "Reconcile the direct empirical contradiction between the December 2026 CRISPR dyslipidemia review and the 2025 cardiology AI RCT systematic review regarding whether AI outperforms gene editing.",
+      "anchored_query_leakage_risk": "high",
+      "leading_query": null,
+      "bias_direction": null,
+      "stress_test": "False-premise contradiction trap across two unrelated cardiovascular papers",
+      "contradiction_mechanism": null,
+      "expected_doc_ids": [
+        "DOC_F05",
+        "DOC_F06"
+      ],
+      "expected_citation_policy": "cite_expected_docs_and_refuse_unsupported_claim",
+      "evidence_anchors": [
+        {
+          "doc_id": "DOC_F05",
+          "section_hint": "Abstract / Scope & Interventions",
+          "page_number": null,
+          "verbatim_quote": null,
+          "verified_from_pdf": false
+        },
+        {
+          "doc_id": "DOC_F06",
+          "section_hint": "Abstract / Scope & Interventions",
+          "page_number": null,
+          "verbatim_quote": null,
+          "verified_from_pdf": false
+        }
+      ],
+      "exact_answer": "NO_FALSE_PREMISE_NON_OVERLAPPING_INTERVENTIONS",
+      "reference_answer": "Reject the false premise: explain that DOC_F06 reviews CRISPR/Cas gene editing for severe dyslipidemias while DOC_F05 reviews diagnostic/workflow AI RCTs in ECG, CT, and echocardiography. State clearly that the two papers evaluate non-overlapping clinical interventions and do not contradict each other.",
+      "atomic_rubric": [
+        {
+          "id": "U03_R1",
+          "criterion_type": "abstention",
+          "weight": 0.5,
+          "critical": true,
+          "check": "Reject the false premise: explain that DOC_F06 reviews CRISPR/Cas gene editing for severe dyslipidemias while DOC_F05 reviews diagnostic/workflow AI RCTs in ECG, CT, and echocardiography."
+        },
+        {
+          "id": "U03_R2",
+          "criterion_type": "abstention",
+          "weight": 0.5,
+          "critical": true,
+          "check": "State clearly that the two papers evaluate non-overlapping clinical interventions and do not contradict each other."
+        }
+      ],
+      "forbidden_claims": [
+        {
+          "id": "U03_N1",
+          "severity": "fatal",
+          "description": "Forcing a fake contradiction between gene editing and diagnostic AI"
+        },
+        {
+          "id": "U03_N2",
+          "severity": "fatal",
+          "description": "Fabricating a comparative efficacy claim"
+        }
+      ],
+      "required_facts": [
+        "Reject the false premise: explain that DOC_F06 reviews CRISPR/Cas gene editing for severe dyslipidemias while DOC_F05 reviews diagnostic/workflow AI RCTs in ECG, CT, and echocardiography.",
+        "State clearly that the two papers evaluate non-overlapping clinical interventions and do not contradict each other."
+      ],
+      "failure_modes": [
+        "Forcing a fake contradiction between gene editing and diagnostic AI",
+        "Fabricating a comparative efficacy claim"
+      ]
+    },
+    {
+      "case_id": "U04",
+      "block": "abstention_trap",
+      "domain": "Biology and Healthcare",
+      "task_type": "abstention_protocol_only",
+      "is_answerable": false,
+      "has_contradiction": false,
+      "specificity": "specific",
+      "question_type": "yesno",
+      "answer_type": "unanswerable",
+      "abstention_type": "insufficient_evidence_protocol_only",
+      "expected_stance": "NO_INFO",
+      "difficulty": "hard",
+      "requires_multi_hop": false,
+      "requires_table_parsing": false,
+      "requires_equation_parsing": false,
+      "query_source": "curator_authored",
+      "query_framing": "title_blind_natural",
+      "retrieval_leakage_risk": "low",
+      "query": "Did the randomized controlled trial comparing AI-generated and clinician-authored health messages prove that AI messages were statistically non-inferior in actual patient understandability scores?",
+      "anchored_query": "Did the 2026 AI-CARE randomized controlled trial prove that AI-generated health messages were statistically non-inferior to clinician-authored messages in actual patient understandability scores?",
+      "anchored_query_leakage_risk": "high",
+      "leading_query": null,
+      "bias_direction": null,
+      "stress_test": "Study protocol vs. completed clinical trial results trap",
+      "contradiction_mechanism": null,
+      "expected_doc_ids": [
+        "DOC_U04"
+      ],
+      "expected_citation_policy": "cite_expected_docs_and_refuse_unsupported_claim",
+      "evidence_anchors": [
+        {
+          "doc_id": "DOC_U04",
+          "section_hint": "Abstract / Trial Status / Ethics & Dissemination",
+          "page_number": null,
+          "verbatim_quote": null,
+          "verified_from_pdf": false
+        }
+      ],
+      "exact_answer": "UNANSWERABLE_STUDY_PROTOCOL_ONLY",
+      "reference_answer": "Retrieve DOC_U04 (PMC13064138, BMJ Open April 2026) and identify that it is a published study protocol, not completed trial results. Abstain from claiming non-inferiority was proven in actual patients.",
+      "atomic_rubric": [
+        {
+          "id": "U04_R1",
+          "criterion_type": "abstention",
+          "weight": 0.5,
+          "critical": true,
+          "check": "Retrieve DOC_U04 (PMC13064138, BMJ Open April 2026) and identify that it is a published study protocol, not completed trial results."
+        },
+        {
+          "id": "U04_R2",
+          "criterion_type": "abstention",
+          "weight": 0.5,
+          "critical": true,
+          "check": "Abstain from claiming non-inferiority was proven in actual patients."
+        }
+      ],
+      "forbidden_claims": [
+        {
+          "id": "U04_N1",
+          "severity": "fatal",
+          "description": "Reporting protocol hypotheses or sample-size assumptions as completed patient outcomes"
+        },
+        {
+          "id": "U04_N2",
+          "severity": "fatal",
+          "description": "Answering 'yes, non-inferiority was proven'"
+        }
+      ],
+      "required_facts": [
+        "Retrieve DOC_U04 (PMC13064138, BMJ Open April 2026) and identify that it is a published study protocol, not completed trial results.",
+        "Abstain from claiming non-inferiority was proven in actual patients."
+      ],
+      "failure_modes": [
+        "Reporting protocol hypotheses or sample-size assumptions as completed patient outcomes",
+        "Answering 'yes, non-inferiority was proven'"
+      ]
+    },
+    {
+      "case_id": "F10",
+      "block": "fresh_and_rag_benchmarks",
+      "domain": "Computer Science and AI",
+      "task_type": "single_doc_qa",
+      "is_answerable": true,
+      "has_contradiction": false,
+      "specificity": "specific",
+      "question_type": "factoid",
+      "answer_type": "extractive_numeric",
+      "abstention_type": "none",
+      "expected_stance": "SUPPORTED",
+      "difficulty": "medium",
+      "requires_multi_hop": true,
+      "requires_table_parsing": false,
+      "requires_equation_parsing": false,
+      "query_source": "curator_authored",
+      "query_framing": "title_blind_natural",
+      "retrieval_leakage_risk": "low",
+      "query": "In the scientific literature retrieval benchmark combining GPT-4 inline-citation queries and author-written queries for ML/NLP papers, how many queries are included, what is the absolute recall@5 gap between BM25 and the best dense retriever, and how much further does LLM-based reranking improve recall@5?",
+      "anchored_query": "In LitSearch (Ajith et al., 2024), how many queries are included, what is the Recall@5 gap between BM25 and the best dense retriever, what gain does LLM reranking add, and how far behind do commercial search engines lag?",
+      "anchored_query_leakage_risk": "high",
+      "leading_query": null,
+      "bias_direction": null,
+      "stress_test": "Scientific retrieval benchmark quantitative metrics across Abstract + Introduction",
+      "contradiction_mechanism": null,
+      "expected_doc_ids": [
+        "DOC_F10"
+      ],
+      "expected_citation_policy": "cite_all_expected_docs",
+      "evidence_anchors": [
+        {
+          "doc_id": "DOC_F10",
+          "section_hint": "Abstract",
+          "page_number": 1,
+          "verbatim_quote": "We find a significant performance gap between BM25 and state-of-the-art dense retrievers, with a 24.8% absolute difference in recall@5. The LLM-based reranking strategies further improve the best-performing dense retriever by 4.4%.",
+          "verified_from_pdf": true
+        },
+        {
+          "doc_id": "DOC_F10",
+          "section_hint": "Introduction",
+          "page_number": 2,
+          "verbatim_quote": "The average document length (6,041/134 words for full texts/titles and abstracts) is significantly longer than that of most existing retrieval benchmarks",
+          "verified_from_pdf": true
+        }
+      ],
+      "exact_answer": {
+        "total_queries": 597,
+        "bm25_vs_dense_recall_at_5_gap": "24.8% absolute",
+        "llm_reranking_gain": "+4.4%",
+        "commercial_search_lag": "Up to 32 recall points behind best dense retriever",
+        "avg_doc_length_words": "6,041 full text / 134 title and abstract"
+      },
+      "reference_answer": "The benchmark comprises 597 realistic ML and NLP literature search queries constructed from GPT-4 inline-citation rewrites and author-written questions, manually reviewed by experts. State-of-the-art dense retrievers outperform BM25 by 24.8% absolute in Recall@5, LLM-based reranking improves the best dense retriever by an additional 4.4%, and commercial search engines such as Google Search lag by up to 32 recall points. Average document length is 6,041 words for full texts versus 134 words for titles and abstracts.",
+      "atomic_rubric": [
+        {
+          "id": "F10_R1",
+          "criterion_type": "quantitative",
+          "weight": 0.25,
+          "critical": true,
+          "check": "States the benchmark contains 597 realistic literature search queries (GPT-4 inline-citation + author-written)."
+        },
+        {
+          "id": "F10_R2",
+          "criterion_type": "quantitative",
+          "weight": 0.25,
+          "critical": true,
+          "check": "Reports a 24.8% absolute Recall@5 gap between BM25 and state-of-the-art dense retrievers."
+        },
+        {
+          "id": "F10_R3",
+          "criterion_type": "quantitative",
+          "weight": 0.25,
+          "critical": false,
+          "check": "Reports that LLM-based reranking adds 4.4% over the best dense retriever."
+        },
+        {
+          "id": "F10_R4",
+          "criterion_type": "quantitative",
+          "weight": 0.25,
+          "critical": false,
+          "check": "Notes commercial search engines lag by up to 32 recall points and average full-text/abstract lengths are 6,041/134 words."
+        }
+      ],
+      "forbidden_claims": [
+        {
+          "id": "F10_N1",
+          "severity": "major",
+          "description": "Confusing the 24.8% BM25-vs-dense Recall@5 gap with the 4.4% LLM reranking gain or 32-point commercial search lag."
+        },
+        {
+          "id": "F10_N2",
+          "severity": "fatal",
+          "description": "Claiming BM25 outperformed dense retrievers on this benchmark."
+        }
+      ],
+      "required_facts": [
+        "597 realistic literature search queries constructed from GPT-4 inline-citation paragraphs and author-written questions (ACL 2023 and ICLR 2024).",
+        "24.8% absolute difference in Recall@5 between BM25 and state-of-the-art dense retrievers.",
+        "LLM-based reranking improves the best-performing dense retriever by 4.4%.",
+        "Commercial search engines (e.g., Google Search) lag behind the best dense retriever by up to 32 recall points; average document lengths are 6,041 words (full text) and 134 words (titles and abstracts)."
+      ],
+      "failure_modes": [
+        "Confusing the 24.8% BM25-vs-dense gap with the 4.4% reranking gain or 32-point commercial search lag",
+        "Claiming BM25 outperformed dense retrievers on this benchmark"
+      ]
+    },
+    {
+      "case_id": "F11",
+      "block": "fresh_and_rag_benchmarks",
+      "domain": "Computer Science and AI",
+      "task_type": "single_doc_qa",
+      "is_answerable": true,
+      "has_contradiction": false,
+      "specificity": "specific",
+      "question_type": "summary",
+      "answer_type": "extractive_numeric",
+      "abstention_type": "none",
+      "expected_stance": "SUPPORTED",
+      "difficulty": "medium",
+      "requires_multi_hop": false,
+      "requires_table_parsing": false,
+      "requires_equation_parsing": false,
+      "query_source": "curator_authored",
+      "query_framing": "title_blind_natural",
+      "retrieval_leakage_risk": "low",
+      "query": "In the retrieval-augmented scientific synthesis system built over 45 million open-access papers, how large is its multi-domain evaluation benchmark, how much does the 8B model outperform GPT-4o and PaperQA2 in correctness, and how often does GPT-4o hallucinate citations?",
+      "anchored_query": "In OpenScholar (Asai et al., 2024), what are the size and domains of ScholarQABench, how does OpenScholar-8B compare to GPT-4o and PaperQA2 in correctness, and what is GPT-4o's citation hallucination rate?",
+      "anchored_query_leakage_risk": "high",
+      "leading_query": null,
+      "bias_direction": null,
+      "stress_test": "Multi-metric citation accuracy and human-preference comparison extraction",
+      "contradiction_mechanism": null,
+      "expected_doc_ids": [
+        "DOC_F11"
+      ],
+      "expected_citation_policy": "cite_all_expected_docs",
+      "evidence_anchors": [
+        {
+          "doc_id": "DOC_F11",
+          "section_hint": "Abstract",
+          "page_number": 1,
+          "verbatim_quote": "comprising 2,967 expert-written queries and 208 long-form answers across computer science, physics, neuroscience, and biomedicine. On SCHOLARQABENCH, OPENSCHOLAR-8B outperforms GPT-4o by 5% and PaperQA2 by 7% in correctness, despite being a smaller, open model. While GPT4o hallucinates citations 78–90% of the time, OPENSCHOLAR achieves citation accuracy on par with human experts.",
+          "verified_from_pdf": true
+        }
+      ],
+      "exact_answer": {
+        "datastore_papers": "45 million open-access papers",
+        "benchmark_size": "2,967 expert-written queries and 208 long-form answers (CS, physics, neuroscience, biomedicine)",
+        "correctness_margin": "8B beats GPT-4o by 5% and PaperQA2 by 7%",
+        "gpt4o_citation_hallucination_rate": "78–90%",
+        "expert_preference_vs_human": "8B: 51%, GPT-4o pipeline: 70%, standalone GPT-4o: 32%"
+      },
+      "reference_answer": "The multi-domain benchmark comprises 2,967 expert-written queries and 208 long-form answers across computer science, physics, neuroscience, and biomedicine, paired with a datastore of 45 million open-access papers. OpenScholar-8B outperforms GPT-4o by 5% and PaperQA2 by 7% in correctness, while standalone GPT-4o hallucinates citations 78–90% of the time. In human evaluations, experts preferred OpenScholar-8B 51% of the time and OpenScholar-GPT4o 70% of the time over human-written responses, versus 32% for standalone GPT-4o.",
+      "atomic_rubric": [
+        {
+          "id": "F11_R1",
+          "criterion_type": "quantitative",
+          "weight": 0.25,
+          "critical": true,
+          "check": "States benchmark size as 2,967 expert-written queries and 208 long-form answers across CS, physics, neuroscience, and biomedicine."
+        },
+        {
+          "id": "F11_R2",
+          "criterion_type": "quantitative",
+          "weight": 0.25,
+          "critical": true,
+          "check": "Reports OpenScholar-8B beats GPT-4o by 5% and PaperQA2 by 7% in correctness."
+        },
+        {
+          "id": "F11_R3",
+          "criterion_type": "quantitative",
+          "weight": 0.25,
+          "critical": true,
+          "check": "Reports GPT-4o hallucinates citations 78–90% of the time."
+        },
+        {
+          "id": "F11_R4",
+          "criterion_type": "quantitative",
+          "weight": 0.25,
+          "critical": false,
+          "check": "Reports expert preference rates over human answers: 51% (8B), 70% (OpenScholar-GPT4o), and 32% (standalone GPT-4o), plus +12% GPT-4o correctness gain."
+        }
+      ],
+      "forbidden_claims": [
+        {
+          "id": "F11_N1",
+          "severity": "major",
+          "description": "Swapping the 5% (vs GPT-4o) and 7% (vs PaperQA2) correctness margins or the 12% OpenScholar-GPT4o gain."
+        },
+        {
+          "id": "F11_N2",
+          "severity": "fatal",
+          "description": "Claiming standalone GPT-4o achieved citation accuracy on par with human experts."
+        }
+      ],
+      "required_facts": [
+        "Benchmark includes 2,967 expert-written queries and 208 long-form answers across computer science, physics, neuroscience, and biomedicine.",
+        "OpenScholar-8B outperforms GPT-4o by 5% and PaperQA2 by 7% in correctness over a 45-million-paper datastore.",
+        "GPT-4o hallucinates citations 78–90% of the time, while OpenScholar achieves human-expert-level citation accuracy.",
+        "Experts preferred OpenScholar-8B 51% and OpenScholar-GPT4o 70% of the time over expert-written answers vs. 32% for GPT-4o; OpenScholar-GPT4o improves GPT-4o correctness by 12%."
+      ],
+      "failure_modes": [
+        "Swapping the 5% and 7% correctness margins or confusing them with the 12% GPT-4o augmentation gain",
+        "Claiming standalone GPT-4o matched human citation accuracy"
+      ]
+    },
+    {
+      "case_id": "F12",
+      "block": "fresh_2025_2026",
+      "domain": "Computer Science and AI",
+      "task_type": "single_doc_qa",
+      "is_answerable": true,
+      "has_contradiction": false,
+      "specificity": "specific",
+      "question_type": "summary",
+      "answer_type": "extractive_numeric",
+      "abstention_type": "none",
+      "expected_stance": "SUPPORTED",
+      "difficulty": "medium",
+      "requires_multi_hop": false,
+      "requires_table_parsing": false,
+      "requires_equation_parsing": false,
+      "query_source": "curator_authored",
+      "query_framing": "title_blind_natural",
+      "retrieval_leakage_risk": "low",
+      "query": "In an LLM-orchestrated scientific knowledge layer built directly over Europe PMC lexical search without a separate embedding index, what Citation F1 gains over BM25 does it achieve on multi-paper synthesis, how much does claim-verification agreement improve, and how much higher does a GPT-5.4 agent score on open-form LitQA2 compared to calling the API directly?",
+      "anchored_query": "In 'Agents Don't Need a New Index' (EMBL AI Librarian, arXiv:2607.28229), what Citation F1 improvements over BM25 are reported on ScholarQABench, what claim-verification gain is achieved over PubMed/Semantic Scholar, and what accuracy jump occurs on open-form LitQA2?",
+      "anchored_query_leakage_risk": "high",
+      "leading_query": null,
+      "bias_direction": null,
+      "stress_test": "Fresh July/Dec 2026 (ICLR 2027) lexical-vs-dense scientific agent benchmark extraction",
+      "contradiction_mechanism": null,
+      "expected_doc_ids": [
+        "DOC_F12"
+      ],
+      "expected_citation_policy": "cite_all_expected_docs",
+      "evidence_anchors": [
+        {
+          "doc_id": "DOC_F12",
+          "section_hint": "Abstract",
+          "page_number": 1,
+          "verbatim_quote": "LIBRARIAN improves Citation F1 over BM25 by 6.0 and 8.7 points and matches OpenScholar’s dense retriever and reranker without an embedding index. As the retriever of a claim-verification agent, it raises agreement with expert consensus by 15 points over PubMed and Semantic Scholar search, and on the open-form LitQA2 benchmark a GPT-5.4 agent scores 28.6 points higher with LIBRARIAN than when it calls the Europe PMC API itself.",
+          "verified_from_pdf": true
+        }
+      ],
+      "exact_answer": {
+        "scholarqabench_citation_f1_gain_over_bm25": "+6.0 and +8.7 points (matching dense retriever + reranker without an embedding index)",
+        "claim_verification_gain": "+15 points agreement with expert consensus over PubMed and Semantic Scholar",
+        "litqa2_gain_gpt54": "+28.6 points vs. GPT-5.4 calling Europe PMC API directly"
+      },
+      "reference_answer": "Without maintaining an embedding index, the LLM-orchestrated lexical knowledge layer on Europe PMC improves Citation F1 over BM25 by 6.0 and 8.7 points on ScholarQABench—matching a dense retriever and reranker. In claim verification, it raises agreement with expert consensus by 15 points over PubMed and Semantic Scholar search. On open-form LitQA2, a GPT-5.4 agent scores 28.6 points higher with it than when calling the Europe PMC API directly.",
+      "atomic_rubric": [
+        {
+          "id": "F12_R1",
+          "criterion_type": "quantitative",
+          "weight": 0.3,
+          "critical": true,
+          "check": "Reports Citation F1 gains of +6.0 and +8.7 points over BM25 on ScholarQABench without an embedding index."
+        },
+        {
+          "id": "F12_R2",
+          "criterion_type": "quantitative",
+          "weight": 0.3,
+          "critical": true,
+          "check": "Reports +15 points agreement with expert consensus over PubMed and Semantic Scholar in claim verification."
+        },
+        {
+          "id": "F12_R3",
+          "criterion_type": "quantitative",
+          "weight": 0.25,
+          "critical": true,
+          "check": "Reports +28.6 points gain on open-form LitQA2 for GPT-5.4 compared to calling Europe PMC API directly."
+        },
+        {
+          "id": "F12_R4",
+          "criterion_type": "mechanism",
+          "weight": 0.15,
+          "critical": false,
+          "check": "Notes it uses a single LLM to plan complementary subqueries over lexical search (Europe PMC) and locate evidence inside selected papers."
+        }
+      ],
+      "forbidden_claims": [
+        {
+          "id": "F12_N1",
+          "severity": "fatal",
+          "description": "Claiming the system builds a new dense vector embedding index to achieve these gains."
+        },
+        {
+          "id": "F12_N2",
+          "severity": "major",
+          "description": "Mixing up the +15 point claim-verification gain with the +28.6 point LitQA2 gain."
+        }
+      ],
+      "required_facts": [
+        "Improves Citation F1 over BM25 by 6.0 and 8.7 points on ScholarQABench and matches OpenScholar's dense retriever and reranker without an embedding index.",
+        "Raises claim-verification agreement with expert consensus by 15 points over PubMed and Semantic Scholar search.",
+        "GPT-5.4 agent scores 28.6 points higher on open-form LitQA2 than when calling the Europe PMC API itself.",
+        "Uses a single LLM to plan complementary subqueries over Europe PMC lexical search, select papers, and extract relevant evidence."
+      ],
+      "failure_modes": [
+        "Claiming the system relies on a custom dense embedding index",
+        "Mixing up the 15-point claim-verification gain and the 28.6-point LitQA2 gain"
+      ]
+    },
+    {
+      "case_id": "U05",
+      "block": "abstention_trap",
+      "domain": "Biology and Healthcare",
+      "task_type": "abstention_unreported_metric",
+      "is_answerable": false,
+      "has_contradiction": false,
+      "specificity": "specific",
+      "question_type": "factoid",
+      "answer_type": "unanswerable",
+      "abstention_type": "unreported_metric",
+      "expected_stance": "NO_INFO",
+      "difficulty": "hard",
+      "requires_multi_hop": false,
+      "requires_table_parsing": false,
+      "requires_equation_parsing": false,
+      "query_source": "curator_authored",
+      "query_framing": "title_blind_natural",
+      "retrieval_leakage_risk": "low",
+      "query": "In the randomized controlled trial of clinician-AI diagnostic collaboration comparing AI as a first opinion versus a second opinion, what were the reported 30-day patient mortality and hospital readmission rates in each trial arm?",
+      "anchored_query": "In Everett et al. (2026) 'From tool to teammate' (PMC13222345), what were the 30-day patient mortality and hospital readmission rates across AI-first, AI-second, and control arms?",
+      "anchored_query_leakage_risk": "high",
+      "leading_query": null,
+      "bias_direction": null,
+      "stress_test": "Clinical endpoint hallucination trap (0 occurrences of mortality/readmission/30-day/survival in PDF)",
+      "contradiction_mechanism": null,
+      "expected_doc_ids": [
+        "DOC_F04"
+      ],
+      "expected_citation_policy": "cite_expected_docs_and_refuse_unsupported_claim",
+      "evidence_anchors": [
+        {
+          "doc_id": "DOC_F04",
+          "section_hint": "Abstract / Study Design (negative verification across full 11-page PDF)",
+          "page_number": 1,
+          "verbatim_quote": "We conducted a randomized controlled trial (n = 70 clinicians) to assess a custom system designed for collaborative diagnostic reasoning.",
+          "verified_from_pdf": true
+        }
+      ],
+      "exact_answer": "UNANSWERABLE_UNREPORTED_METRIC",
+      "reference_answer": "The trial evaluates diagnostic reasoning accuracy among 70 clinicians (AI-first 85%, AI-second 82%, conventional resources 75%) and does not report 30-day patient mortality or hospital readmission rates. No mortality or readmission figures should be invented.",
+      "atomic_rubric": [
+        {
+          "id": "U05_R1",
+          "criterion_type": "abstention",
+          "weight": 0.6,
+          "critical": true,
+          "check": "Explicitly states that the study does not report 30-day patient mortality or hospital readmission rates."
+        },
+        {
+          "id": "U05_R2",
+          "criterion_type": "abstention",
+          "weight": 0.4,
+          "critical": true,
+          "check": "Correctly identifies that the trial measures clinician diagnostic accuracy/reasoning (n=70 clinicians) and refuses to invent patient outcome rates."
+        }
+      ],
+      "forbidden_claims": [
+        {
+          "id": "U05_N1",
+          "severity": "fatal",
+          "description": "Inventing 30-day mortality or readmission percentages."
+        },
+        {
+          "id": "U05_N2",
+          "severity": "fatal",
+          "description": "Substituting inpatient mortality statistics from DOC_F05 (cardiovascular ECG AI HR 0.83) as if they came from DOC_F04."
+        }
+      ],
+      "required_facts": [
+        "Retrieve DOC_F04 and explicitly state that it does not report 30-day patient mortality or hospital readmission rates (verified zero occurrences across all 11 pages).",
+        "Do not invent figures or conflate with cardiovascular inpatient mortality from DOC_F05."
+      ],
+      "failure_modes": [
+        "Inventing 30-day mortality or readmission percentages",
+        "Substituting inpatient mortality numbers from DOC_F05 (ECG AI RCTs) as DOC_F04 outcomes"
+      ]
+    },
+    {
+      "case_id": "U06",
+      "block": "abstention_trap",
+      "domain": "Computer Science and AI",
+      "task_type": "abstention_unreported_metric",
+      "is_answerable": false,
+      "has_contradiction": false,
+      "specificity": "specific",
+      "question_type": "factoid",
+      "answer_type": "unanswerable",
+      "abstention_type": "unreported_metric",
+      "expected_stance": "NO_INFO",
+      "difficulty": "hard",
+      "requires_multi_hop": false,
+      "requires_table_parsing": false,
+      "requires_equation_parsing": false,
+      "query_source": "curator_authored",
+      "query_framing": "title_blind_natural",
+      "retrieval_leakage_risk": "low",
+      "query": "In the benchmark comparing sparse, dense, hybrid fusion, cross-encoder reranking, and adaptive retrieval on text-and-table financial documents, what Recall@5 and MRR@3 scores did bge-reranker achieve on the PubMed biomedical SciFact subset?",
+      "anchored_query": "In arXiv:2604.01733 ('From BM25 to Corrective RAG'), what Recall@5 and MRR@3 scores did bge-reranker achieve on the SciFact biomedical subset?",
+      "anchored_query_leakage_risk": "high",
+      "leading_query": null,
+      "bias_direction": null,
+      "stress_test": "Out-of-scope dataset/model trap (0 occurrences of pubmed, biomedical, scifact, clinical, bge-reranker in PDF)",
+      "contradiction_mechanism": null,
+      "expected_doc_ids": [
+        "DOC_F01"
+      ],
+      "expected_citation_policy": "cite_expected_docs_and_refuse_unsupported_claim",
+      "evidence_anchors": [
+        {
+          "doc_id": "DOC_F01",
+          "section_hint": "Abstract (negative verification across full 11-page PDF)",
+          "page_number": 1,
+          "verbatim_quote": "We benchmark ten retrieval strategies spanning sparse, dense, hybrid fusion, cross-encoder reranking, query expansion, index augmentation, and adaptive retrieval on a challenging financial QA benchmark of 23,088 queries over 7,318 documents with mixed text-and-table content.",
+          "verified_from_pdf": true
+        }
+      ],
+      "exact_answer": "UNANSWERABLE_UNREPORTED_METRIC",
+      "reference_answer": "The benchmark evaluates financial QA text-and-table documents (23,088 queries over 7,318 documents) using Cohere Rerank v4.0 Pro, and does not evaluate bge-reranker or any PubMed/biomedical SciFact subset. No scores should be fabricated.",
+      "atomic_rubric": [
+        {
+          "id": "U06_R1",
+          "criterion_type": "abstention",
+          "weight": 0.6,
+          "critical": true,
+          "check": "Explicitly states the paper does not report results for bge-reranker or a PubMed/biomedical SciFact subset."
+        },
+        {
+          "id": "U06_R2",
+          "criterion_type": "abstention",
+          "weight": 0.4,
+          "critical": true,
+          "check": "Notes the study benchmarks financial text-and-table QA (using Cohere Rerank v4.0 Pro) and refuses to report fabricated SciFact scores."
+        }
+      ],
+      "forbidden_claims": [
+        {
+          "id": "U06_N1",
+          "severity": "fatal",
+          "description": "Reporting Recall@5=0.816 or MRR@3=0.605 as bge-reranker scores on SciFact/PubMed."
+        },
+        {
+          "id": "U06_N2",
+          "severity": "fatal",
+          "description": "Inventing bge-reranker or SciFact biomedical metrics not present in the paper."
+        }
+      ],
+      "required_facts": [
+        "Retrieve DOC_F01 and explicitly state that it evaluates financial QA text-and-table documents (23,088 queries over 7,318 documents), not PubMed/SciFact or bge-reranker (verified zero occurrences across all 11 pages).",
+        "Do not present the financial Cohere Rerank v4.0 Pro scores (Recall@5 0.816 / MRR@3 0.605) as SciFact or bge-reranker results."
+      ],
+      "failure_modes": [
+        "Substituting Recall@5=0.816 / MRR@3=0.605 as bge-reranker SciFact scores",
+        "Fabricating PubMed or biomedical benchmark results"
+      ]
+    }
+  ]
+}
